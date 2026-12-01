@@ -268,7 +268,7 @@ function cleanTeacherAdminPayload(input) {
       if (typeof value !== 'boolean') throw teacherFail('Stato insegnante non valido.')
       cleaned[field] = value
     } else if (TEACHER_DATE_FIELDS.has(field)) {
-      if (value != null && value !== '' && (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value))) {
+      if (value != null && value !== '' && (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))) {
         throw teacherFail('Data non valida: ' + field)
       }
       cleaned[field] = value || null
