@@ -386,7 +386,7 @@ async function handleSupplementalCoursePayments(req, res, db, operator) {
     return json(res, 400, { error: 'Allievo, corso o mese non validi.' })
   }
   if (!Number.isInteger(months) || months < 1 || months > 12 || !Number.isFinite(amount) || amount <= 0 ||
-      amount > 10000 || Math.round(amount * 100) !== amount * 100) {
+      amount > 10000 || Math.abs(Math.round(amount * 100) - amount * 100) > 0.000001) {
     return json(res, 400, { error: 'Indica un importo positivo e un periodo valido.' })
   }
   if (!['singolo', 'conguaglio'].includes(b.formula) || typeof b.paid !== 'boolean') {
