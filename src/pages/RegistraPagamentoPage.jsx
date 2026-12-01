@@ -215,7 +215,7 @@ export default function RegistraPagamentoPage() {
     return map
   }, [activeEnrollmentsForMonth])
 
-  const residueOption = payment && Number(payment.pagato || 0) > 0 && Number(payment.residuo || 0) > 0
+  const residueOption = payment && payment.package_coverage_complete !== true && Number(payment.pagato || 0) > 0 && Number(payment.residuo || 0) > 0
     ? {
         id: '__residue__',
         special: true,
@@ -685,6 +685,13 @@ export default function RegistraPagamentoPage() {
                       <BookOpenCheck size={17} /> Aggiungi / elimina corsi
                     </button>
                   </div>
+                  {payment?.package_coverage_complete && payment?.nova_package_name ? (
+                    <div className="guided-payment-info">
+                      <BadgeCheck size={18} />
+                      <div><strong>Pacchetto principale salvaguardato:</strong> {payment.nova_package_name} · {euro(payment.nova_package_total)} complessivi.
+                      {(payment.supplemental_breakdown || []).length ? <span> Le nuove quote del mese sono registrate separatamente.</span> : null}</div>
+                    </div>
+                  ) : null}
                   {recommendedMonthly ? (
                     <div className="guided-payment-pricing-breakdown">
                       <div><span>{selectedPackage ? 'Pacchetti scelti' : 'Riferimento mensile · scegli sotto la formula concordata'}</span><strong>{selectedPackage?.nome || recommendedMonthly.nome}</strong></div>
