@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { summarizeMonthlyTuitionPayments } from '../src/lib/paymentLedger.js'
 import { buildTeacherMonthlyPayouts } from '../src/lib/teacherPayouts.js'
+import { groupUnpaidStudentsByCourse } from '../src/lib/unpaidStudentsPdf.js'
 
 const main = {
   id: 'principal', tesseramento_id: 'francesca', periodo: '2026-10',
@@ -78,4 +79,21 @@ test('Compenso Lady Style 40% solo sulla propria integrazione, Bachata/Salsa sol
   assert.equal(payouts.find(p => p.teacher_id === 'manuel').total, 9)
   assert.equal(payouts.find(p => p.teacher_id === 'laura').total, 16)
   assert.equal(payouts.reduce((sum,p)=>sum+p.attributed_tuition,0), 85)
+})
+
+test('Il PDF non paganti segnala l'integrazione insoluta solo al corso Lady Style', () => {
+  const groups = groupUnpaidStudentsByCourse([{
+    tesseramento_id: 'francesca', nome: 'francesca', cognome: 'calabrese',
+    package_coverage_complete: true, residuo: 40, supplemental_remaining: 40,
+    membership_fee_remaining: 0,
+    corsi: [
+      { id: 'bachata', nome: 'Bachata Base' },
+      { id: 'salsa', nome: 'Salsa Base' },
+      { id: 'lady', nome: 'Lady Style' },
+    ],
+    supplemental_breakdown: [{ courseId: 'lady', paid: 0, amount: 40 }],
+  }])
+  assert.equal(groups.length, 1)
+  assert.equal(groups[0].name, 'Lady Style')
+  assert.equal(groups[0].rows.length, 1)
 })
