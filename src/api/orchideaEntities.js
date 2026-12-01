@@ -1361,14 +1361,14 @@ async function mutateOrchideaTeacherViaNova(operation, teacherId = null, payload
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
   const token = sessionData?.session?.access_token
   if (sessionError || !token) throw new Error('Sessione Nova scaduta: effettua nuovamente l’accesso.')
-  const response = await fetch('/api/orchidea-teacher-admin', {
+  const response = await fetch('/api/orchidea-payments-read', {
     method: 'POST',
     headers: {
       Authorization: 'Bearer ' + token,
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify({ operation, teacherId, payload }),
+    body: JSON.stringify({ operation: 'teacher-admin', action: operation, teacherId, payload }),
   })
   const result = await response.json().catch(() => ({}))
   if (!response.ok || !result.ok) {
