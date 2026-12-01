@@ -702,6 +702,13 @@ export async function addCourseParticipant({ courseId, studentId, tariffaMensile
   }
 }
 
+/** Rimuove un corso dal mese selezionato, senza cancellare i mesi precedenti. */
+export async function removeCourseParticipantForMonth({ studentId, courseId, month }) {
+  if (!studentId || !courseId) throw new Error('Allievo o corso non selezionato.')
+  const chosenMonth = month || new Date().toISOString().slice(0, 7)
+  return manageCourseMonthViaNova({ studentId, courseId, month: chosenMonth, mode: 'remove' })
+}
+
 export async function removeCourseParticipant(enrollmentId, { effectiveMonth = null } = {}) {
   if (!enrollmentId) return null
 
