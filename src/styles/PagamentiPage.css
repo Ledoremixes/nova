@@ -2186,3 +2186,15 @@
   .payments-history-compare { grid-template-columns: 1fr; }
   .payments-history-state:first-child { border-right: 0; border-bottom: 1px solid #e2e8f0; }
 }
+
+/* Integrazioni dei corsi: incasso autonomo, evidenziato senza confonderlo con il saldo base. */
+.payments-addon-list{display:grid;gap:8px;margin:12px 0;padding:12px;border:1px solid #e8defc;border-radius:14px;background:#faf8ff}
+.payments-addon-list>strong{font-size:12px;color:#422b80}
+.payments-addon-item{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #ede8f8;border-radius:11px;background:#fff}
+.payments-addon-item>div{display:grid;gap:3px;min-width:0}
+.payments-addon-item>div>b{font-size:12px;color:#26253b}
+.payments-addon-item>div>small{font-size:11px;color:#6b7280}
+.payments-addon-item>span{font-size:11px;font-weight:800;color:#047857}
+.payments-addon-item>button{padding:9px 13px;min-height:38px;border:1px solid #c5b7f4;border-radius:10px;background:#f3ecff;color:#5931bc;font-size:12px;font-weight:800;cursor:pointer}
+.payments-addon-item>button:disabled{opacity:.5;cursor:wait}
+@media(max-width:640px){.payments-addon-item{flex-wrap:wrap}.payments-addon-item>button{width:100%}}
