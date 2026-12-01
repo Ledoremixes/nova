@@ -1368,7 +1368,15 @@ async function mutateOrchideaTeacherViaNova(operation, teacherId = null, payload
       'Content-Type': 'application/json',
       Accept: 'application/json',
     },
-    body: JSON.stringify({ operation: 'teacher-admin', action: operation, teacherId, payload }),
+    // La data di modifica è imposta dal server, non accettata dal client.
+    body: JSON.stringify({
+      operation: 'teacher-admin',
+      action: operation,
+      teacherId,
+      payload: payload ? Object.fromEntries(
+        Object.entries(payload).filter(([field]) => field !== 'updated_at'),
+      ) : null,
+    }),
   })
   const result = await response.json().catch(() => ({}))
   if (!response.ok || !result.ok) {
