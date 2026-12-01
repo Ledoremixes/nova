@@ -546,7 +546,7 @@ export default function PagamentiPage() {
       </div>
 
       {feedback ? <div className="payments-feedback"><Check size={17} /> {feedback}</div> : null}
-      {(setPaymentMutation.error || packagePaymentMutation.error || supplementMutation.error) ? <div className="form-error">Errore salvataggio: {(setPaymentMutation.error || packagePaymentMutation.error || supplementMutation.error).message}</div> : null>
+      {(setPaymentMutation.error || packagePaymentMutation.error || supplementMutation.error) ? <div className="form-error">Errore salvataggio: {(setPaymentMutation.error || packagePaymentMutation.error || supplementMutation.error).message}</div> : null}
       {paymentsQuery.isLoading ? <div className="payments-empty-state">Caricamento quote corsisti…</div> : null}
       {paymentsQuery.error ? <div className="form-error">Errore: {paymentsQuery.error.message}</div> : null}
       {!paymentsQuery.isLoading && !paymentsQuery.error && rows.length === 0 ? (
