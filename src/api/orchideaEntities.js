@@ -646,9 +646,18 @@ export async function addCourseParticipant({ courseId, studentId, tariffaMensile
     .order('created_at', { ascending: false, nullsFirst: false })
     .limit(20)
 
+  if (existing.error && !isPermissionError(existing.error)) {
+    throw new Error('Impossibile verificare le iscrizioni già presenti: ' + existing.error.message)
+  }
   if (!existing.error) {
     const alreadyActive = (existing.data || []).find((row) => enrollmentIsActiveForMonth(row, effectiveMonth || effectiveFrom.slice(0, 7)))
     if (alreadyActive) return { ...alreadyActive, _nova_reused: true }
+    if ((existing.data || []).length > 0) {
+      // Un vincolo UNIQUE impedisce una seconda riga per la stessa coppia
+      // tesserato-corso. Non sovrascriviamo una precedente iscrizione conclusa
+      // perché altererebbe lo storico presenze, tariffe e compensi.
+      throw new Error('Questo corso ha già una precedente iscrizione chiusa o sospesa. Per riattivarla serve una riapertura dello storico, non una seconda iscrizione. Nessun dato è stato modificato.')
+    }
   }
 
   const payload = {
@@ -674,6 +683,19 @@ export async function addCourseParticipant({ courseId, studentId, tariffaMensile
     .single()
 
   if (error) {
+    // Concorrenza tra due finestre, doppio clic o una precedente iscrizione già
+    // salvata: su violazione UNIQUE rileggiamo anziché mostrare falso errore.
+    if (error.code === '23505' || /iscrizioni_corsi_tesseramento_id_corso_id_key/i.test(error.message || '')) {
+      const duplicate = await orchideaSupabase.from('iscrizioni_corsi')
+        .select('*')
+        .eq('corso_id', courseId)
+        .eq('tesseramento_id', studentId)
+        .limit(10)
+      if (duplicate.error) throw new Error('Corso già associato, ma impossibile rileggere l’iscrizione. Aggiorna la scheda prima di riprovare.')
+      const active = (duplicate.data || []).find((row) => enrollmentIsActiveForMonth(row, effectiveMonth || effectiveFrom.slice(0, 7)))
+      if (active) return { ...active, _nova_reused: true }
+      throw new Error('Il corso risulta già nello storico dell’allievo, ma non è attivo nel mese selezionato. Nessun duplicato creato.')
+    }
     if (isPermissionError(error) || isMissingTableError(error)) {
       const { data: rpcData, error: rpcError } = await orchideaSupabase.rpc('nova_iscrivi_allievo_corso', {
         p_corso_id: courseId,
