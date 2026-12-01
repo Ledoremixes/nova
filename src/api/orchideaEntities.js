@@ -1332,40 +1332,61 @@ function teacherPayloadForTable(payload, table) {
   }
 }
 
-export async function createOrchideaTeacher(payload) {
-  const table = 'insegnanti'
-  const { data, error } = await orchideaSupabase
-    .from(table)
-    .insert([teacherPayloadForTable(payload, table)])
-    .select('*')
-    .single()
 
-  if (error) throw new Error(error.message || 'Errore creazione insegnante')
-  return normalizeTeacher(data, table)
+async function mutateOrchideaTeacherViaNova(operation, teacherId = null, payload = null) {
+  // Orchidea Allievi ha credenziali e policy diverse da Nova. Un browser
+  // anon non puo' e non deve salvare dati fiscali o note degli insegnanti.
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+  const token = sessionData?.session?.access_token
+  if (sessionError || !token) throw new Error('Sessione Nova scaduta: effettua nuovamente l’accesso.')
+  const response = await fetch('/api/orchidea-teacher-admin', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ operation, teacherId, payload }),
+  })
+  const result = await response.json().catch(() => ({}))
+  if (!response.ok || !result.ok) {
+    throw new Error(result.error || 'Impossibile salvare i dati dell’insegnante.')
+  }
+  return result
+}
+
+export async function createOrchideaTeacher(payload) {
+  const clean = teacherPayloadForTable(payload, 'insegnanti')
+  const result = await mutateOrchideaTeacherViaNova('create', null, clean)
+  return normalizeTeacher(result.teacher, 'insegnanti')
 }
 
 export async function updateOrchideaTeacher(row, payload) {
   const table = row?._table || 'insegnanti'
-  const client = table === 'teachers_nova' ? supabase : orchideaSupabase
-  const realTable = table === 'teachers_nova' ? 'teachers' : table
+  if (table !== 'teachers_nova') {
+    const clean = teacherPayloadForTable(payload, 'insegnanti')
+    const result = await mutateOrchideaTeacherViaNova('update', row.id, clean)
+    return normalizeTeacher(result.teacher, 'insegnanti')
+  }
 
-  const { data, error } = await client
-    .from(realTable)
+  // Compatibilita' con le vecchie schede conservate esclusivamente in Nova.
+  const { data, error } = await supabase.from('teachers')
     .update(teacherPayloadForTable(payload, table))
     .eq('id', row.id)
     .select('*')
     .single()
-
-  if (error) throw new Error(error.message || 'Errore modifica insegnante')
+  if (error) throw new Error(error.message || 'Errore modifica insegnante Nova')
   return normalizeTeacher(data, table)
 }
 
 export async function deleteOrchideaTeacher(row) {
   const table = row?._table || 'insegnanti'
-  const client = table === 'teachers_nova' ? supabase : orchideaSupabase
-  const realTable = table === 'teachers_nova' ? 'teachers' : table
-  const { error } = await client.from(realTable).delete().eq('id', row.id)
-  if (error) throw new Error(error.message || 'Errore eliminazione insegnante')
+  if (table !== 'teachers_nova') {
+    await mutateOrchideaTeacherViaNova('delete', row.id)
+    return true
+  }
+  const { error } = await supabase.from('teachers').delete().eq('id', row.id)
+  if (error) throw new Error(error.message || 'Errore eliminazione insegnante Nova')
   return true
 }
 
