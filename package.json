@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "node --test tests/orchidea-bridge-security.test.mjs && vite build",
+    "build": "node --test tests/orchidea-bridge-security.test.mjs tests/course-supplements.test.mjs && vite build",
     "lint": "eslint .",
     "preview": "vite preview"
   },
