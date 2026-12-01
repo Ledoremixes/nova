@@ -333,11 +333,22 @@ async function handleStudentCourseMonths(req, res, db) {
       return json(res, 400, { error: 'Selezione corsi non valida.' })
     }
     const courseIds = [...new Set(ids.map(String))]
-    const { data, error } = await db.rpc('nova_imposta_corsi_dal_mese', {
-      p_tesseramento_id: studentId,
-      p_mese: monthDate,
-      p_corso_ids: courseIds,
-    })
+    const untilMonth = String(body.untilMonth || '')
+    if (untilMonth && (!/^\d{4}-(0[1-9]|1[0-2])$/.test(untilMonth) || untilMonth < month)) {
+      return json(res, 400, { error: 'Il mese finale deve essere valido e non precedente a quello iniziale.' })
+    }
+    const { data, error } = untilMonth
+      ? await db.rpc('nova_imposta_corsi_con_scadenza', {
+          p_tesseramento_id: studentId,
+          p_mese: monthDate,
+          p_corso_ids: courseIds,
+          p_fino_al_mese: untilMonth + '-01',
+        })
+      : await db.rpc('nova_imposta_corsi_dal_mese', {
+          p_tesseramento_id: studentId,
+          p_mese: monthDate,
+          p_corso_ids: courseIds,
+        })
     if (error) throw Object.assign(new Error(error.message || 'Salvataggio corsi non riuscito.'), { status: 409 })
     return json(res, 200, { ok: true, result: data })
   }
@@ -361,11 +372,52 @@ async function handleStudentCourseMonths(req, res, db) {
   return json(res, 400, { error: 'Operazione corsi non consentita.' })
 }
 
+async function handleSupplementalCoursePayments(req, res, db, operator) {
+  if (operator.role !== 'admin' && operator.role !== 'user') {
+    return json(res, 403, { error: 'Non autorizzato a registrare quote.' })
+  }
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  const studentId = String(b.studentId || '')
+  const courseId = String(b.courseId || '')
+  const month = String(b.month || '')
+  const months = Number(b.months)
+  const amount = Number(b.amount)
+  if (!UUID_RE.test(studentId) || !UUID_RE.test(courseId) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return json(res, 400, { error: 'Allievo, corso o mese non validi.' })
+  }
+  if (!Number.isInteger(months) || months < 1 || months > 12 || !Number.isFinite(amount) || amount <= 0 ||
+      amount > 10000 || Math.round(amount * 100) !== amount * 100) {
+    return json(res, 400, { error: 'Indica un importo positivo e un periodo valido.' })
+  }
+  if (!['singolo', 'conguaglio'].includes(b.formula) || typeof b.paid !== 'boolean') {
+    return json(res, 400, { error: 'Seleziona la formula di pagamento e il relativo stato.' })
+  }
+  const method = String(b.method || '')
+  const note = String(b.note || '')
+  if (method.length > 80 || note.length > 2000) return json(res, 400, { error: 'Descrizione troppo lunga.' })
+  const { data, error } = await db.rpc('nova_registra_quote_integrative', {
+    p_tesseramento_id: studentId,
+    p_corso_id: courseId,
+    p_inizio: month + '-01',
+    p_numero_mesi: months,
+    p_importo_mese: amount,
+    p_pagato: b.paid,
+    p_metodo: b.paid ? method : '',
+    p_formula: b.formula,
+    p_note: note,
+  })
+  if (error) throw Object.assign(new Error(error.message || 'Salvataggio quota aggiuntiva fallito.'), { status: 409 })
+  return json(res, 200, { ok: true, result: data })
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { error: 'Metodo non consentito' })
 
   try {
     const operator = await requireNovaOperator(req)
+    if (req.method === 'POST' && req.body?.operation === 'supplemental-course-payment') {
+      return await handleSupplementalCoursePayments(req, res, orchideaAdminClient(), operator)
+    }
     if (req.method === 'POST' && req.body?.operation === 'student-course-months') {
       return await handleStudentCourseMonths(req, res, orchideaAdminClient())
     }
