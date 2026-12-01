@@ -234,11 +234,95 @@ async function handleOrchideaPostgrestBridge(req, res) {
   return res.status(upstream.status).send(data)
 }
 
+
+const TEACHER_WRITABLE_FIELDS = new Set([
+  'nome','email','telefono','bio','corsi','foto_url','foto_path','attivo',
+  'pagamento_tipo','compenso_fisso_mensile','percentuale_compenso','compenso_orario',
+  'codice_fiscale','data_nascita','luogo_nascita','provincia_nascita',
+  'comune_residenza','provincia_residenza','indirizzo_residenza','cap_residenza',
+  'iban','intestatario_iban','contratto_data_inizio','contratto_data_fine',
+  'contratto_ruolo','contratto_disciplina','contratto_mansioni','contratto_sede',
+  'contratto_giorni_turni','contratto_fasce_orarie','contratto_ore_stimate',
+  'contratto_preavviso_giorni','contratto_periodicita_compenso',
+  'contratto_compenso_lordo_netto','contratto_descrizione_compenso',
+  'contratto_luogo_firma','contratto_foro',
+])
+const TEACHER_NUMERIC_FIELDS = new Set([
+  'compenso_fisso_mensile','percentuale_compenso','compenso_orario','contratto_preavviso_giorni',
+])
+const TEACHER_DATE_FIELDS = new Set(['data_nascita','contratto_data_inizio','contratto_data_fine'])
+const teacherFail = (message, status = 400) => Object.assign(new Error(message), { status })
+
+function cleanTeacherAdminPayload(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw teacherFail('Dati insegnante non validi.')
+  const cleaned = {}
+  for (const [field, value] of Object.entries(input)) {
+    if (!TEACHER_WRITABLE_FIELDS.has(field)) throw teacherFail('Campo non modificabile: ' + field)
+    if (TEACHER_NUMERIC_FIELDS.has(field)) {
+      if (value === null || value === '') { cleaned[field] = null; continue }
+      const number = Number(value)
+      if (!Number.isFinite(number) || number < 0 || number > 10000000) throw teacherFail('Importo non valido: ' + field)
+      if (field === 'contratto_preavviso_giorni' && !Number.isInteger(number)) throw teacherFail('Giorni di preavviso non validi.')
+      cleaned[field] = number
+    } else if (field === 'attivo') {
+      if (typeof value !== 'boolean') throw teacherFail('Stato insegnante non valido.')
+      cleaned[field] = value
+    } else if (TEACHER_DATE_FIELDS.has(field)) {
+      if (value != null && value !== '' && (typeof value !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(value))) {
+        throw teacherFail('Data non valida: ' + field)
+      }
+      cleaned[field] = value || null
+    } else {
+      if (value !== null && typeof value !== 'string') throw teacherFail('Testo non valido: ' + field)
+      if (value && value.length > (field === 'bio' ? 10000 : 4000)) throw teacherFail('Testo troppo lungo: ' + field)
+      cleaned[field] = value
+    }
+  }
+  if (!Object.keys(cleaned).length) throw teacherFail('Nessuna modifica da applicare.')
+  if (Object.hasOwn(cleaned, 'nome') && !String(cleaned.nome || '').trim()) throw teacherFail('Il nome insegnante è obbligatorio.')
+  return cleaned
+}
+
+async function handleTeacherAdmin(req, res, db, role) {
+  if (role !== 'admin') throw teacherFail('Solo gli amministratori Nova possono modificare gli insegnanti.', 403)
+  const details = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  const action = String(details.action || '')
+  if (!['create','update','delete'].includes(action)) throw teacherFail('Operazione insegnante non valida.')
+  const teacherId = String(details.teacherId || '')
+  if (action !== 'create' && !UUID_RE.test(teacherId)) throw teacherFail('Insegnante non valido.')
+
+  if (action === 'delete') {
+    const { error } = await db.from('insegnanti').delete().eq('id', teacherId)
+    if (error) throw teacherFail('Impossibile eliminare insegnante: ' + error.message, 409)
+    return json(res, 200, { ok: true, deleted: true })
+  }
+
+  const payload = cleanTeacherAdminPayload(details.payload)
+  if (action === 'create') {
+    if (!String(payload.nome || '').trim()) throw teacherFail('Il nome insegnante è obbligatorio.')
+    const { data, error } = await db.from('insegnanti').insert(payload).select('*').single()
+    if (error) throw teacherFail('Impossibile creare insegnante: ' + error.message, 409)
+    return json(res, 200, { ok: true, teacher: data })
+  }
+
+  const { data, error } = await db.from('insegnanti')
+    .update({ ...payload, updated_at: new Date().toISOString() })
+    .eq('id', teacherId)
+    .select('*')
+    .maybeSingle()
+  if (error) throw teacherFail('Impossibile salvare insegnante: ' + error.message, 409)
+  if (!data) throw teacherFail('Scheda insegnante non trovata. Ricarica la pagina.', 404)
+  return json(res, 200, { ok: true, teacher: data })
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { error: 'Metodo non consentito' })
 
   try {
-    await requireNovaOperator(req)
+    const operator = await requireNovaOperator(req)
+    if (req.method === 'POST' && req.body?.operation === 'teacher-admin') {
+      return await handleTeacherAdmin(req, res, orchideaAdminClient(), operator.role)
+    }
     if (req.method === 'POST' && req.body?.operation === 'postgrest-bridge') {
       return await handleOrchideaPostgrestBridge(req, res)
     }
