@@ -59,7 +59,20 @@ export function groupUnpaidStudentsByCourse(unpaidRows = []) {
   }
 
   for (const row of unpaidRows) {
-    const courses = Array.isArray(row.corsi) && row.corsi.length ? row.corsi : [null]
+    const coursesFromStudent = Array.isArray(row.corsi) && row.corsi.length ? row.corsi : [null]
+    // Se il trimestre e' gia' saldato e resta soltanto l'integrazione
+    // di Lady Style, non segnalare l'allieva come morosa anche in Salsa/Bachata.
+    const extraOnly = row.package_coverage_complete === true
+      && membershipBalanceDue(row) < 0.01
+      && Number(row.supplemental_remaining || 0) > 0
+      && Number(row.residuo || 0) <= Number(row.supplemental_remaining || 0) + 0.01
+    const pendingExtraIds = new Set((row.supplemental_breakdown || [])
+      .filter((extra) => Number(extra.amount || 0) - Number(extra.paid || 0) > 0.01)
+      .map((extra) => String(extra.courseId)))
+    const courses = extraOnly && pendingExtraIds.size
+      ? coursesFromStudent.filter((course) => pendingExtraIds.has(String(course?.id || '')))
+      : coursesFromStudent
+    if (!courses.length) courses.push(null)
     const rowCourseKeys = new Set()
     for (const course of courses) {
       const key = keyOf(course)
