@@ -26,7 +26,7 @@ ALTER TABLE public.iscrizioni_corsi
     AND stato IS DISTINCT FROM 'cancellato'
     AND stato IS DISTINCT FROM 'inactive'
     AND stato IS DISTINCT FROM 'non_attivo'
-    AND rinnovo_attivo IS DISTINCT FROM false
+    AND (rinnovo_attivo IS DISTINCT FROM false OR data_fine IS NOT NULL)
   );
 
 CREATE INDEX IF NOT EXISTS idx_nova_iscrizioni_storico_per_corso
@@ -76,7 +76,7 @@ BEGIN
   WHERE i.tesseramento_id = p_tesseramento_id
     AND i.corso_id = p_corso_id
     AND (i.stato IS NULL OR i.stato NOT IN ('annullato','rimosso','cancellato','inactive','non_attivo'))
-    AND i.rinnovo_attivo IS DISTINCT FROM false
+    AND (i.rinnovo_attivo IS DISTINCT FROM false OR i.data_fine IS NOT NULL)
     AND COALESCE(i.data_inizio,i.data_iscrizione,DATE '1900-01-01') <= v_end
     AND (i.data_fine IS NULL OR i.data_fine >= v_start)
   ORDER BY COALESCE(i.data_inizio,i.data_iscrizione,DATE '1900-01-01') DESC
@@ -93,7 +93,7 @@ BEGIN
     WHERE i.tesseramento_id = p_tesseramento_id
       AND i.corso_id = p_corso_id
       AND (i.stato IS NULL OR i.stato NOT IN ('annullato','rimosso','cancellato','inactive','non_attivo'))
-      AND i.rinnovo_attivo IS DISTINCT FROM false
+      AND (i.rinnovo_attivo IS DISTINCT FROM false OR i.data_fine IS NOT NULL)
       AND COALESCE(i.data_inizio,i.data_iscrizione,DATE '1900-01-01') > v_end
     ORDER BY COALESCE(i.data_inizio,i.data_iscrizione,DATE '1900-01-01') ASC
     LIMIT 1 FOR UPDATE;
@@ -172,7 +172,7 @@ BEGIN
   FROM public.iscrizioni_corsi i
   WHERE i.tesseramento_id=p_tesseramento_id
     AND (i.stato IS NULL OR i.stato NOT IN ('annullato','rimosso','cancellato','inactive','non_attivo'))
-    AND i.rinnovo_attivo IS DISTINCT FROM false
+    AND (i.rinnovo_attivo IS DISTINCT FROM false OR i.data_fine IS NOT NULL)
     AND COALESCE(i.data_inizio,i.data_iscrizione,DATE '1900-01-01') < p_mese + INTERVAL '1 month'
     AND (i.data_fine IS NULL OR i.data_fine >= p_mese);
 
