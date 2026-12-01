@@ -45,6 +45,7 @@ export default function AtletiPage() {
   const [onlyCorsisti, setOnlyCorsisti] = useState(true)
   const [selected, setSelected] = useState(null)
   const [selectedCourseId, setSelectedCourseId] = useState('')
+  const [courseFeedback, setCourseFeedback] = useState('')
 
   const studentsQuery = useQuery({
     queryKey: ['orchidea-atleti-corsisti'],
@@ -100,7 +101,10 @@ export default function AtletiPage() {
 
   const addCourseMutation = useMutation({
     mutationFn: addCourseParticipant,
-    onSuccess: () => {
+    onSuccess: (result) => {
+      setCourseFeedback(result?._nova_reused
+        ? 'L’allievo era già iscritto a questo corso: iscrizione verificata, nessun duplicato creato.'
+        : 'Corso aggiunto correttamente alla scheda dell’allievo.')
       queryClient.invalidateQueries({ queryKey: ['atleta-details-courses'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-courses'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] })
@@ -181,6 +185,7 @@ export default function AtletiPage() {
   function addSelectedCourse(e) {
     e.preventDefault()
     if (!selected?.id || !selectedCourseId) return
+    setCourseFeedback('')
     addCourseMutation.mutate({
       courseId: selectedCourseId,
       studentId: selected.id,
@@ -413,6 +418,7 @@ export default function AtletiPage() {
                 <p className="muted-text">Non hai i permessi per modificare i corsi collegati.</p>
               )}
 
+              {courseFeedback ? <p className="info-box" role="status">{courseFeedback}</p> : null}
               {addCourseMutation.error ? <p className="form-error">{addCourseMutation.error.message}</p> : null}
               {removeCourseMutation.error ? <p className="form-error">{removeCourseMutation.error.message}</p> : null}
             </div>
