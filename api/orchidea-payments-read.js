@@ -315,11 +315,60 @@ async function handleTeacherAdmin(req, res, db, role) {
   return json(res, 200, { ok: true, teacher: data })
 }
 
+
+async function handleStudentCourseMonths(req, res, db) {
+  // La chiave service-role resta sul server; il richiedente deve essere un
+  // operatore Nova verificato da requireNovaOperator().
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  const mode = String(body.mode || '')
+  const studentId = String(body.studentId || '')
+  const month = String(body.month || '')
+  if (!UUID_RE.test(studentId) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return json(res, 400, { error: 'Seleziona un allievo e un mese validi.' })
+  }
+  const monthDate = month + '-01'
+  if (mode === 'replace') {
+    const ids = body.courseIds
+    if (!Array.isArray(ids) || ids.length > 80 || ids.some(id => !UUID_RE.test(String(id)))) {
+      return json(res, 400, { error: 'Selezione corsi non valida.' })
+    }
+    const courseIds = [...new Set(ids.map(String))]
+    const { data, error } = await db.rpc('nova_imposta_corsi_dal_mese', {
+      p_tesseramento_id: studentId,
+      p_mese: monthDate,
+      p_corso_ids: courseIds,
+    })
+    if (error) throw Object.assign(new Error(error.message || 'Salvataggio corsi non riuscito.'), { status: 409 })
+    return json(res, 200, { ok: true, result: data })
+  }
+  if (mode === 'add' || mode === 'remove') {
+    const courseId = String(body.courseId || '')
+    if (!UUID_RE.test(courseId)) return json(res, 400, { error: 'Corso non valido.' })
+    const quota = body.monthlyPrice == null || body.monthlyPrice === '' ? null : Number(body.monthlyPrice)
+    if (quota !== null && (!Number.isFinite(quota) || quota < 0 || quota > 10000)) {
+      return json(res, 400, { error: 'Quota mensile non valida.' })
+    }
+    const { data, error } = await db.rpc('nova_cambia_corso_dal_mese', {
+      p_tesseramento_id: studentId,
+      p_corso_id: courseId,
+      p_mese: monthDate,
+      p_attivo: mode === 'add',
+      p_tariffa_mensile: mode === 'add' ? quota : null,
+    })
+    if (error) throw Object.assign(new Error(error.message || 'Modifica corso non riuscita.'), { status: 409 })
+    return json(res, 200, { ok: true, result: data })
+  }
+  return json(res, 400, { error: 'Operazione corsi non consentita.' })
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { error: 'Metodo non consentito' })
 
   try {
     const operator = await requireNovaOperator(req)
+    if (req.method === 'POST' && req.body?.operation === 'student-course-months') {
+      return await handleStudentCourseMonths(req, res, orchideaAdminClient())
+    }
     if (req.method === 'POST' && req.body?.operation === 'teacher-admin') {
       return await handleTeacherAdmin(req, res, orchideaAdminClient(), operator.role)
     }
