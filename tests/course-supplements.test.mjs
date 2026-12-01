@@ -81,7 +81,7 @@ test('Compenso Lady Style 40% solo sulla propria integrazione, Bachata/Salsa sol
   assert.equal(payouts.reduce((sum,p)=>sum+p.attributed_tuition,0), 85)
 })
 
-test('Il PDF non paganti segnala l'integrazione insoluta solo al corso Lady Style', () => {
+test("Il PDF non paganti segnala l'integrazione insoluta solo al corso Lady Style", () => {
   const groups = groupUnpaidStudentsByCourse([{
     tesseramento_id: 'francesca', nome: 'francesca', cognome: 'calabrese',
     package_coverage_complete: true, residuo: 40, supplemental_remaining: 40,
