@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BadgeCheck, BookOpenCheck, CheckCircle2, Download, IdCard, Mail, Phone, Plus, Search, ShieldCheck, Sparkles, Trash2, UserCheck } from 'lucide-react'
 import { useAuth } from '../context/authContext'
-import { addCourseParticipant, fetchOrchideaCourses, fetchOrchideaStudents, removeCourseParticipant, updateTesserato } from '../api/orchideaEntities'
+import { addCourseParticipant, fetchOrchideaCourses, fetchOrchideaStudents, removeCourseParticipantForMonth, updateTesserato } from '../api/orchideaEntities'
 import { fetchTesseratoDetails } from '../api/tesserati'
 import { fetchPackagesCatalog } from '../api/packagesCatalog'
 import { COURSE_MEMBERSHIP_FEE, EVENT_MEMBERSHIP_FEE, fetchMembershipFeeRecords, markConvertedCorsistaMembership, resolveMembershipFeeState, setMembershipFeePaidAmount } from '../api/membershipFees'
@@ -113,7 +113,7 @@ export default function AtletiPage() {
   })
 
   const removeCourseMutation = useMutation({
-    mutationFn: removeCourseParticipant,
+    mutationFn: removeCourseParticipantForMonth,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['atleta-details-courses'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-courses'] })
@@ -454,7 +454,7 @@ export default function AtletiPage() {
                         ) : null}
                       </div>
                     </div>
-                    {canEdit ? <button className="payments-icon-btn danger atleti-remove-course-btn" onClick={() => removeCourseMutation.mutate(item.id)} disabled={removeCourseMutation.isPending}><Trash2 size={15} /></button> : null}
+                    {canEdit ? <button className="payments-icon-btn danger atleti-remove-course-btn" onClick={() => removeCourseMutation.mutate({ studentId: selected.id, courseId: item.corso_id, month: currentMonth })} disabled={removeCourseMutation.isPending}><Trash2 size={15} /></button> : null}
                   </div>
                 ))}
               </div>
