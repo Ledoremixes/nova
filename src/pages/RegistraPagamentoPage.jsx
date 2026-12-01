@@ -26,6 +26,7 @@ import { fetchOrchideaCourseCatalog, fetchOrchideaStudents, saveStudentCoursesFo
 import {
   euro,
   invalidatePaymentsReadCache,
+  registerSupplementalCoursePayment,
   fetchStudentPaymentMonth,
   rollbackAllievoPackagePaymentResult,
   setAllievoMonthlyPayment,
@@ -103,6 +104,17 @@ export default function RegistraPagamentoPage() {
   const [result, setResult] = useState(null)
   const [courseManagerOpen, setCourseManagerOpen] = useState(false)
   const [courseDraftIds, setCourseDraftIds] = useState([])
+  const [courseEndMonth, setCourseEndMonth] = useState('')
+  const [lastAddedCourseId, setLastAddedCourseId] = useState('')
+  const [addonOpen, setAddonOpen] = useState(false)
+  const [addonCourseId, setAddonCourseId] = useState('')
+  const [addonFormula, setAddonFormula] = useState('singolo')
+  const [addonMonths, setAddonMonths] = useState('1')
+  const [addonAmount, setAddonAmount] = useState('40.00')
+  const [addonPaid, setAddonPaid] = useState(false)
+  const [addonMethod, setAddonMethod] = useState('Contanti')
+  const [addonNote, setAddonNote] = useState('')
+  const [addonFeedback, setAddonFeedback] = useState('')
 
   const studentsQuery = useQuery({
     queryKey: ['orchidea-atleti-corsisti'],
@@ -275,9 +287,14 @@ export default function RegistraPagamentoPage() {
         studentId: selectedStudent.id,
         month,
         courseIds: [...new Set(courseDraftIds.map(String))],
+        untilMonth: courseEndMonth || null,
       })
     },
     onSuccess: async () => {
+      const currentIds = new Set(activeEnrollmentByCourse.keys())
+      const newIds = courseDraftIds.filter((id) => !currentIds.has(String(id)))
+      if (newIds.length) setLastAddedCourseId(newIds[0])
+      setCourseEndMonth('')
       // Il pagamento selezionato e anche ogni mese successivo possono cambiare.
       invalidatePaymentsReadCache()
       setSelectedPackageIds([])
@@ -298,6 +315,52 @@ export default function RegistraPagamentoPage() {
       setCourseManagerOpen(false)
     },
   })
+
+  const addonMutation = useMutation({
+    mutationFn: registerSupplementalCoursePayment,
+    onSuccess: async (saved) => {
+      setAddonFeedback(saved?.paid
+        ? `Integrazione di ${euro(saved.total)} incassata e registrata.`
+        : `Integrazione di ${euro(saved.total)} inserita come da pagare.`)
+      setAddonOpen(false)
+      invalidatePaymentsReadCache()
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['guided-payment-student', selectedStudent?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] }),
+        queryClient.invalidateQueries({ queryKey: ['orchidea-teacher-payouts'] }),
+      ])
+      await queryClient.refetchQueries({ queryKey: ['guided-payment-student', selectedStudent?.id, month], type: 'active' })
+    },
+  })
+
+  function openAddonEditor(extra = null) {
+    if (!selectedStudent || !(payment?.corsi || []).length) return
+    const courses = payment.corsi || []
+    const candidate = extra?.courseId || lastAddedCourseId || courses.find((course) => /lady style/i.test(course.nome || ''))?.id || courses[0]?.id
+    const currentBase = Number(payment.monthly_tuition_paid || 0)
+    const upgradePrice = Math.max(0, Number(recommendedMonthly?.prezzo || 0) - currentBase)
+    setAddonCourseId(String(candidate))
+    setAddonFormula(extra?.formula === 'conguaglio' ? 'conguaglio' : 'singolo')
+    setAddonAmount(Number(extra?.amount || (extra?.formula === 'conguaglio' ? upgradePrice : 40) || 40).toFixed(2))
+    setAddonMonths('1')
+    setAddonPaid(extra ? true : false)
+    setAddonMethod(method)
+    setAddonNote('')
+    setAddonFeedback('')
+    addonMutation.reset()
+    setAddonOpen(true)
+  }
+
+  function submitAddonPayment() {
+    const value = Number(addonAmount)
+    if (!selectedStudent?.id || !addonCourseId || !Number.isFinite(value) || value <= 0 ||
+        Math.round(value * 100) !== Math.round(value * 10000) / 100) return
+    addonMutation.mutate({
+      studentId: selectedStudent.id, courseId: addonCourseId, month,
+      months: Number(addonMonths), amount: Math.round(value * 100) / 100,
+      formula: addonFormula, paid: addonPaid, method: addonMethod, note: addonNote.trim(),
+    })
+  }
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -410,6 +473,7 @@ export default function RegistraPagamentoPage() {
       ? [...activeEnrollmentByCourse.keys()]
       : (payment?.corsi || []).map((course) => String(course.id)).filter(Boolean)
     setCourseDraftIds(currentIds)
+    setCourseEndMonth('')
     courseManagerMutation.reset()
     setCourseManagerOpen(true)
   }
@@ -512,7 +576,10 @@ export default function RegistraPagamentoPage() {
   const periodReady = Boolean(personReady && payment && !paymentQuery.isFetching)
   const choiceReady = Boolean(periodReady && (effectivePayCourses || effectivePayMembership) && (!effectivePayCourses || selectedPackage) && !amountInvalid)
   const noActiveCourses = Boolean(periodReady && (!payment?.corsi || payment.corsi.length === 0))
-  const courseAlreadyCovered = Boolean(periodReady && ['pagato', 'omaggio', 'sospeso'].includes(payment?.stato_pagamento))
+  const courseAlreadyCovered = Boolean(periodReady && (
+    payment?.package_coverage_complete === true
+    || ['pagato', 'omaggio', 'sospeso'].includes(payment?.stato_pagamento)
+  ))
 
   return (
     <section className="guided-payment-page">
@@ -606,6 +673,9 @@ export default function RegistraPagamentoPage() {
                         </div>
                       ) : <div className="guided-payment-warning">Questo corsista non ha corsi attivi nel mese selezionato.</div>}
                     </div>
+                    <button type="button" className="guided-payment-course-manage-button" onClick={openAddonEditor.bind(null, null)} disabled={!payment?.corsi?.length}>
+                      <Plus size={16} /> Quota aggiuntiva / conguaglio
+                    </button>
                     <button type="button" className="guided-payment-course-manage-button" onClick={openCourseManager}>
                       <BookOpenCheck size={17} /> Aggiungi / elimina corsi
                     </button>
@@ -645,6 +715,28 @@ export default function RegistraPagamentoPage() {
                 <b>{membershipRemaining <= 0 ? 'Pagata' : euro(membershipRemaining)}</b>
               </label>
 
+              {addonFeedback ? <div className="guided-payment-info" role="status"><CheckCircle2 size={18} /> {addonFeedback}</div> : null}
+              {(payment?.supplemental_breakdown || []).length > 0 ? (
+                <div className="guided-payment-supplement-list">
+                  <strong>Integrazioni del mese (separate dal pacchetto principale)</strong>
+                  {(payment.supplemental_breakdown || []).map((extra) => {
+                    const course = (payment.corsi || []).find((item) => String(item.id) === String(extra.courseId))
+                    return (
+                      <div className="guided-payment-supplement-row" key={extra.id}>
+                        <span><b>{course?.nome || extra.name}</b><small>{extra.formula === 'conguaglio' ? 'Conguaglio mensile' : 'Mensile del singolo corso'}</small></span>
+                        <strong>{euro(extra.amount)}</strong>
+                        {extra.paid > 0 ? <em>Pagato</em> : <button type="button" onClick={() => openAddonEditor(extra)}>Incassa</button>}
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : null}
+              {!noActiveCourses && payment?.package_coverage_complete ? (
+                <div className="guided-payment-info">
+                  <BadgeCheck size={18} /> Il pacchetto principale è già coperto. Puoi registrare un corso aggiuntivo o il conguaglio mensile senza sovrascrivere il trimestrale.
+                </div>
+              ) : null}
+
               {!noActiveCourses ? (
                 <label className={`guided-payment-line ${courseAlreadyCovered ? 'is-paid' : ''}`}>
                   <input
@@ -659,8 +751,8 @@ export default function RegistraPagamentoPage() {
                 </label>
               ) : null}
 
-              {courseAlreadyCovered && payment.stato_pagamento !== 'gettone' ? (
-                <div className="guided-payment-info"><BadgeCheck size={18} /> Il mese è già coperto. Se devi registrare un’altra quota, scegli il mese corretto sopra.</div>
+              {courseAlreadyCovered && payment.stato_pagamento !== 'gettone' && !payment.package_coverage_complete ? (
+                <div className="guided-payment-info"><BadgeCheck size={18} /> Il mese è già coperto dal pacchetto. Per ulteriori corsi usa “Quota aggiuntiva / conguaglio”.</div>
               ) : null}
 
               {effectivePayCourses && !courseAlreadyCovered ? (
@@ -755,6 +847,84 @@ export default function RegistraPagamentoPage() {
         </aside>
       </div>
 
+      {addonOpen ? (
+        <div className="guided-payment-course-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !addonMutation.isPending) setAddonOpen(false) }}>
+          <div className="guided-payment-course-modal guided-payment-addon-modal" role="dialog" aria-modal="true" aria-label="Quota mensile aggiuntiva">
+            <div className="guided-payment-course-modal-head">
+              <div>
+                <span><CircleDollarSign size={18} /> Scelta formula di pagamento</span>
+                <h3>{fullName(selectedStudent)} · {monthLabel(month)}</h3>
+                <p>La quota rimane separata dai pagamenti già registrati. Nessun trimestrale o annuale viene sostituito automaticamente.</p>
+              </div>
+              <button type="button" aria-label="Chiudi" onClick={() => setAddonOpen(false)} disabled={addonMutation.isPending}><X size={20} /></button>
+            </div>
+            <div className="guided-payment-addon-fields">
+              <label className="guided-payment-addon-field">
+                <strong>Corso da pagare</strong>
+                <select value={addonCourseId} onChange={(event) => setAddonCourseId(event.target.value)}>
+                  {(payment?.corsi || []).map((course) => <option value={course.id} key={course.id}>{courseDisplayName(course)}</option>)}
+                </select>
+              </label>
+              <label className="guided-payment-addon-field">
+                <strong>Formula concordata</strong>
+                <select value={addonFormula} onChange={(event) => {
+                  const value = event.target.value
+                  setAddonFormula(value)
+                  if (value === 'conguaglio') setAddonAmount(Math.max(0, Number(recommendedMonthly?.prezzo || 0) - Number(payment?.monthly_tuition_paid || 0)).toFixed(2))
+                  else setAddonAmount('40.00')
+                }}>
+                  <option value="singolo">Mensile del singolo corso · separato</option>
+                  <option value="conguaglio">Mensile di tutti i corsi · solo differenza da pagare</option>
+                </select>
+                <small>{addonFormula === 'conguaglio'
+                  ? `Pacchetto mensile di riferimento ${euro(recommendedMonthly?.prezzo || 0)}, quota già coperta nel mese ${euro(payment?.monthly_tuition_paid || 0)}. Viene registrata solo l'integrazione.`
+                  : 'Puoi applicare un importo personalizzato, senza variare il pacchetto principale.'}</small>
+              </label>
+              <label className="guided-payment-addon-field">
+                <strong>Mesi consecutivi di competenza</strong>
+                <select value={addonMonths} onChange={(event) => setAddonMonths(event.target.value)}>
+                  {Array.from({ length: 12 }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1} {i === 0 ? 'mese' : 'mesi'}</option>)}
+                </select>
+                <small>{monthLabel(month)}{Number(addonMonths) > 1 ? ' – ' + monthLabel(dayjs(month + '-01').add(Number(addonMonths) - 1, 'month').format('YYYY-MM')) : ''}</small>
+              </label>
+              <label className="guided-payment-addon-field">
+                <strong>Importo al mese</strong>
+                <input type="number" min="0.01" step="0.01" value={addonAmount} onChange={(event) => setAddonAmount(event.target.value)} />
+              </label>
+              <label className="guided-payment-addon-field">
+                <strong>Stato della quota</strong>
+                <select value={addonPaid ? 'pagato' : 'da_pagare'} onChange={(event) => setAddonPaid(event.target.value === 'pagato')}>
+                  <option value="da_pagare">Da pagare · nessun incasso</option>
+                  <option value="pagato">Già incassato · registra pagamento</option>
+                </select>
+              </label>
+              {addonPaid ? (
+                <label className="guided-payment-addon-field"><strong>Metodo d'incasso</strong>
+                  <select value={addonMethod} onChange={(event) => setAddonMethod(event.target.value)}>
+                    <option>Contanti</option><option>POS</option><option>Bonifico</option><option>Altro</option>
+                  </select>
+                </label>
+              ) : null}
+              <label className="guided-payment-addon-field">
+                <strong>Nota facoltativa</strong>
+                <input type="text" maxLength={2000} value={addonNote} onChange={(event) => setAddonNote(event.target.value)} placeholder="Es. accordo singolo Lady Style" />
+              </label>
+              <div className="guided-payment-addon-total">
+                <span>{addonPaid ? 'Incasso da registrare' : 'Importo da sollecitare'}</span>
+                <strong>{euro(Number(addonAmount || 0) * Number(addonMonths))}</strong>
+              </div>
+              {addonMutation.error ? <p className="guided-payment-error" role="alert">{addonMutation.error.message}</p> : null}
+            </div>
+            <div className="guided-payment-course-modal-actions">
+              <button type="button" className="guided-payment-secondary" onClick={() => setAddonOpen(false)} disabled={addonMutation.isPending}>Annulla</button>
+              <button type="button" className="guided-payment-primary" disabled={addonMutation.isPending || !(Number(addonAmount) > 0)} onClick={submitAddonPayment}>
+                {addonMutation.isPending ? 'Salvataggio…' : addonPaid ? 'Registra integrazione pagata' : 'Salva integrazione da pagare'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {courseManagerOpen ? (
         <div className="guided-payment-course-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) closeCourseManager() }}>
           <div className="guided-payment-course-modal" role="dialog" aria-modal="true" aria-label="Aggiungi o elimina corsi">
@@ -798,6 +968,11 @@ export default function RegistraPagamentoPage() {
               </div>
             ) : null}
 
+            <label className="guided-payment-addon-field guided-payment-course-end">
+              <strong>Fine facoltativa dei nuovi corsi</strong>
+              <input type="month" min={month} value={courseEndMonth} onChange={(event) => setCourseEndMonth(event.target.value)} />
+              <small>Lascia vuoto per continuare nei mesi successivi. Per un corso frequentato solo a ottobre e novembre, indica novembre: da dicembre non verrà più conteggiato.</small>
+            </label>
             {Number(payment?.pagato || 0) > 0 ? (
               <div className="guided-payment-course-modal-warning">Il mese ha già movimenti registrati. Dopo la modifica Nova ricalcolerà quota e residuo: controllali prima di incassare.</div>
             ) : null}
