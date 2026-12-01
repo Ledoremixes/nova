@@ -630,101 +630,76 @@ async function upsertPackagePricingVersion({ enrollmentId, studentId, courseId, 
   throw new Error(error.message || 'Errore salvataggio storico prezzo pacchetto.')
 }
 
+
+async function manageCourseMonthViaNova({ studentId, month, mode, courseId = null, courseIds = null, monthlyPrice = null }) {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+  const token = sessionData?.session?.access_token
+  if (sessionError || !token) throw new Error('Sessione Nova scaduta: accedi nuovamente.')
+  const response = await fetch('/api/orchidea-payments-read', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      operation: 'student-course-months',
+      mode,
+      studentId,
+      month,
+      ...(courseId ? { courseId } : {}),
+      ...(courseIds ? { courseIds } : {}),
+      ...(monthlyPrice !== null ? { monthlyPrice } : {}),
+    }),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || data.ok !== true) {
+    throw new Error(data.error || 'Impossibile aggiornare le iscrizioni dal mese selezionato.')
+  }
+  return data.result || {}
+}
+
+/** Cambia in modo atomico i corsi a partire dal mese indicato. Nessuna modifica
+ * ai mesi precedenti, anche quando si aggiunge o si elimina retroattivamente. */
+export async function saveStudentCoursesForMonth({ studentId, month, courseIds = [] }) {
+  if (!studentId || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(String(month))) {
+    throw new Error('Seleziona un allievo e un mese validi.')
+  }
+  if (!Array.isArray(courseIds)) throw new Error('Selezione corsi non valida.')
+  return manageCourseMonthViaNova({ studentId, month, mode: 'replace', courseIds })
+}
+
 export async function addCourseParticipant({ courseId, studentId, tariffaMensile = null, effectiveMonth = null }) {
   if (!courseId || !studentId) throw new Error('Seleziona corso e allievo.')
-
-  const effectiveFrom = effectiveMonth ? monthStartDate(effectiveMonth) : new Date().toISOString().slice(0, 10)
+  const month = effectiveMonth || new Date().toISOString().slice(0, 7)
   const cleanQuota = tariffaMensile === '' || tariffaMensile === null ? null : Number(tariffaMensile || 0)
-
-  // Idempotenza: un doppio tap, un retry del browser o una rete lenta non devono
-  // creare una seconda iscrizione allo stesso corso per lo stesso periodo.
-  const existing = await orchideaSupabase
-    .from('iscrizioni_corsi')
-    .select('*')
-    .eq('corso_id', courseId)
-    .eq('tesseramento_id', studentId)
-    .order('created_at', { ascending: false, nullsFirst: false })
-    .limit(20)
-
-  if (existing.error && !isPermissionError(existing.error)) {
-    throw new Error('Impossibile verificare le iscrizioni già presenti: ' + existing.error.message)
-  }
-  if (!existing.error) {
-    const alreadyActive = (existing.data || []).find((row) => enrollmentIsActiveForMonth(row, effectiveMonth || effectiveFrom.slice(0, 7)))
-    if (alreadyActive) return { ...alreadyActive, _nova_reused: true }
-    if ((existing.data || []).length > 0) {
-      // Un vincolo UNIQUE impedisce una seconda riga per la stessa coppia
-      // tesserato-corso. Non sovrascriviamo una precedente iscrizione conclusa
-      // perché altererebbe lo storico presenze, tariffe e compensi.
-      throw new Error('Questo corso ha già una precedente iscrizione chiusa o sospesa. Per riattivarla serve una riapertura dello storico, non una seconda iscrizione. Nessun dato è stato modificato.')
-    }
-  }
-
-  const payload = {
-    corso_id: courseId,
-    tesseramento_id: studentId,
-    stato: 'attivo',
-    data_iscrizione: effectiveFrom,
-    data_inizio: effectiveFrom,
-    tariffa_mensile: cleanQuota,
-    quota_allievo_mensile: cleanQuota,
-    quota_insegnante_mensile: null,
-    percentuale_insegnante: null,
-    pacchetto_nome: null,
-    pacchetto_totale_mensile: null,
-    tipo_pagamento: 'mensile',
-    rinnovo_attivo: true,
-  }
-
-  const { data, error } = await orchideaSupabase
-    .from('iscrizioni_corsi')
-    .insert(payload)
-    .select('*')
-    .single()
-
-  if (error) {
-    // Concorrenza tra due finestre, doppio clic o una precedente iscrizione già
-    // salvata: su violazione UNIQUE rileggiamo anziché mostrare falso errore.
-    if (error.code === '23505' || /iscrizioni_corsi_tesseramento_id_corso_id_key/i.test(error.message || '')) {
-      const duplicate = await orchideaSupabase.from('iscrizioni_corsi')
-        .select('*')
-        .eq('corso_id', courseId)
-        .eq('tesseramento_id', studentId)
-        .limit(10)
-      if (duplicate.error) throw new Error('Corso già associato, ma impossibile rileggere l’iscrizione. Aggiorna la scheda prima di riprovare.')
-      const active = (duplicate.data || []).find((row) => enrollmentIsActiveForMonth(row, effectiveMonth || effectiveFrom.slice(0, 7)))
-      if (active) return { ...active, _nova_reused: true }
-      throw new Error('Il corso risulta già nello storico dell’allievo, ma non è attivo nel mese selezionato. Nessun duplicato creato.')
-    }
-    if (isPermissionError(error) || isMissingTableError(error)) {
-      const { data: rpcData, error: rpcError } = await orchideaSupabase.rpc('nova_iscrivi_allievo_corso', {
-        p_corso_id: courseId,
-        p_tesseramento_id: studentId,
-        p_tariffa_mensile: payload.tariffa_mensile,
-      })
-      if (rpcError) throw new Error(rpcError.message || 'Errore iscrizione allievo')
-      return rpcData
-    }
-    throw new Error(error.message || 'Errore iscrizione allievo')
-  }
-
-  // Se il corso viene aggiunto dalla gestione pacchetti, la decorrenza è il mese
-  // selezionato e viene creata subito la prima versione tariffaria.
-  if (effectiveMonth && data?.id) {
+  const result = await manageCourseMonthViaNova({
+    studentId,
+    courseId,
+    month,
+    mode: 'add',
+    monthlyPrice: cleanQuota,
+  })
+  // Lo storico del prezzo è separato dagli intervalli di iscrizione.
+  // Non creiamo versioni nuove se la selezione era già attiva.
+  if (effectiveMonth && cleanQuota !== null && result.id && result.changed && !result.reused) {
     await upsertPackagePricingVersion({
-      enrollmentId: data.id,
+      enrollmentId: result.id,
       studentId,
       courseId,
-      effectiveFrom,
-      studentQuota: cleanQuota || 0,
+      effectiveFrom: monthStartDate(effectiveMonth),
+      studentQuota: cleanQuota,
       packageName: null,
       packageTotal: null,
       note: '',
-      required: cleanQuota !== null,
+      required: true,
     })
   }
-
-  return data
+  return {
+    id: result.id || null,
+    _nova_reused: result.reused === true,
+    _nova_action: result.action || (result.changed ? 'aggiunta' : 'gia_attivo'),
+  }
 }
 
 export async function removeCourseParticipant(enrollmentId, { effectiveMonth = null } = {}) {
