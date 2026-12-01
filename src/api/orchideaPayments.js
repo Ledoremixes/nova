@@ -378,7 +378,7 @@ function normalizeDirectRows({ enrollments = [], students = [], courses = [], pa
       : selectedPackageTotal
     const displayQuota = monthlyMainPortion + Number(ledger.supplementalDue || 0) + membershipFeeCharged
     const displayPaid = Number(ledger.paid || 0) + membershipFeeCharged
-    const displayStatus = isGiftCoverage
+    const displayStatus = isGiftCoverage && Number(ledger.supplementalRemaining || 0) <= 0
       ? 'omaggio'
       : membershipFeeCharged > 0 && ledger.status === 'da_pagare'
         ? 'parziale'
