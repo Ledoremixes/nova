@@ -25,6 +25,35 @@ export async function fetchStudentPaymentHistory(tesseramentoId) {
   return Array.isArray(data.history) ? data.history : []
 }
 
+/** Registra una quota separata per singolo corso, 1..12 mesi, senza toccare
+ * il record quota_mensile (e quindi senza annullare trimestrali già incassati). */
+export async function registerSupplementalCoursePayment({
+  studentId, courseId, month, months = 1, amount, paid, method = 'Contanti',
+  formula = 'singolo', note = '',
+}) {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+  const token = sessionData?.session?.access_token
+  if (sessionError || !token) throw new Error('Sessione Nova scaduta: accedi nuovamente.')
+  const response = await fetch('/api/orchidea-payments-read', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      operation: 'supplemental-course-payment',
+      studentId, courseId, month, months, amount, paid, method, formula, note,
+    }),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || data.ok !== true) {
+    throw new Error(data.error || 'Non riesco a registrare la quota integrativa.')
+  }
+  invalidatePaymentsReadCache()
+  return data.result
+}
+
 export function euro(value) {
   return new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(Number(value || 0))
 }
@@ -297,10 +326,10 @@ function normalizeDirectRows({ enrollments = [], students = [], courses = [], pa
     // Le quote integrative hanno sempre il proprio corso: non devono
     // redistribuire l'incasso di un trimestrale Bachata + Salsa su Lady Style.
     const extraIds = new Set((ledger.supplementalBreakdown || []).map((item) => String(item.courseId)).filter(Boolean))
-    const primaryCount = Number(String(ledger.packageName || '').match(/\\b(\\d+)\\s+corsi?\\b/i)?.[1] || 0)
-    const bachataSalsa = /bachata\\s*\\+\\s*salsa/i.test(String(ledger.packageName || ''))
+    const primaryCount = Number(String(ledger.packageName || '').match(/\b(\d+)\s+corsi?\b/i)?.[1] || 0)
+    const bachataSalsa = /bachata\s*\+\s*salsa/i.test(String(ledger.packageName || ''))
     const explicitPrimary = bachataSalsa
-      ? row.corsi.filter((course) => /\\b(bachata|salsa)\\b/i.test(String(course.nome || ''))).map((course) => String(course.id))
+      ? row.corsi.filter((course) => /\b(bachata|salsa)\b/i.test(String(course.nome || ''))).map((course) => String(course.id))
       : []
     const inferredPrimary = row.corsi.filter((course) => !extraIds.has(String(course.id))).map((course) => String(course.id))
     const teacherAllocationCourseIds = metadataCourseIds.length
