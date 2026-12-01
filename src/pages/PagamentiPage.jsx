@@ -24,7 +24,7 @@ import {
 } from 'lucide-react'
 import '../styles/PagamentiPage.css'
 import { fetchOrchideaCourseCatalog } from '../api/orchideaEntities'
-import { euro, fetchAllieviPaymentsMonth, fetchStudentPaymentHistory, setAllievoMonthlyPayment, setAllievoPackagePayment } from '../api/orchideaPayments'
+import { euro, fetchAllieviPaymentsMonth, fetchStudentPaymentHistory, registerSupplementalCoursePayment, setAllievoMonthlyPayment, setAllievoPackagePayment } from '../api/orchideaPayments'
 import { exportUnpaidStudentsPdf, getUnpaidStudents } from '../lib/unpaidStudentsPdf'
 import { fetchPackagesCatalog } from '../api/packagesCatalog'
 import { packagesForCourseSelection, resolveCoursePricing } from '../lib/coursePriceList'
@@ -198,6 +198,27 @@ export default function PagamentiPage() {
     },
   })
 
+  const supplementMutation = useMutation({
+    mutationFn: registerSupplementalCoursePayment,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] })
+      queryClient.invalidateQueries({ queryKey: ['orchidea-teacher-payouts'] })
+      queryClient.invalidateQueries({ queryKey: ['guided-payment-student'] })
+      setFeedback('Quota integrativa incassata senza modificare il pacchetto principale.')
+    },
+  })
+
+  function collectSupplement(row, extra) {
+    const course = (row.corsi || []).find((item) => String(item.id) === String(extra.courseId))
+    const label = course?.nome || extra.name
+    if (!window.confirm(`Confermi l'incasso di ${euro(extra.amount)} per ${label}, ${monthLabel(month)}? Il trimestre esistente resta invariato.`)) return
+    supplementMutation.mutate({
+      studentId: row.tesseramento_id, courseId: extra.courseId,
+      month, months: 1, amount: extra.amount, paid: true,
+      method, formula: extra.formula || 'singolo', note: 'Integrazione riscossa da Pagamenti Nova',
+    })
+  }
+
   const baseRows = useMemo(() => paymentsQuery.data || [], [paymentsQuery.data])
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -246,7 +267,7 @@ export default function PagamentiPage() {
   const editorPaidAfter = paymentEditor ? Math.min(Number(paymentEditor.pagato || 0) + editorAmount, Number(paymentEditor.quota_mese || 0)) : 0
   const editorResidueAfter = paymentEditor ? Math.max(Number(paymentEditor.quota_mese || 0) - editorPaidAfter, 0) : 0
   const editorError = paymentEditor && !isGiftPackage && (editorAmount <= 0 || (!selectedPackage && editorAmount > Number(paymentEditor.residuo || 0) + 0.001))
-  const anyPaymentPending = setPaymentMutation.isPending || packagePaymentMutation.isPending
+  const anyPaymentPending = setPaymentMutation.isPending || packagePaymentMutation.isPending || supplementMutation.isPending
 
   function downloadUnpaidPdf() {
     if (paymentsQuery.isFetching || paymentsQuery.error || !baseRows.length || !unpaidForPdf.length) return
@@ -281,7 +302,7 @@ export default function PagamentiPage() {
         ? recommendedMonthly
         : null
     setSelectedPackageId(defaultPackage?.id || '')
-    setPaymentAmount(Number(defaultPackage?.prezzo ?? row.residuo ?? row.quota_mese ?? 0).toFixed(2))
+    setPaymentAmount(Number(defaultPackage?.prezzo ?? Math.max(0, Number(row.residuo || 0) - Number(row.supplemental_remaining || 0)) ?? row.quota_mese ?? 0).toFixed(2))
     setPaymentMethod(row.metodo_pagamento || method)
     setPaymentNote('')
   }
@@ -525,7 +546,7 @@ export default function PagamentiPage() {
       </div>
 
       {feedback ? <div className="payments-feedback"><Check size={17} /> {feedback}</div> : null}
-      {(setPaymentMutation.error || packagePaymentMutation.error) ? <div className="form-error">Errore salvataggio: {(setPaymentMutation.error || packagePaymentMutation.error).message}</div> : null}
+      {(setPaymentMutation.error || packagePaymentMutation.error || supplementMutation.error) ? <div className="form-error">Errore salvataggio: {(setPaymentMutation.error || packagePaymentMutation.error || supplementMutation.error).message}</div> : null>
       {paymentsQuery.isLoading ? <div className="payments-empty-state">Caricamento quote corsisti…</div> : null}
       {paymentsQuery.error ? <div className="form-error">Errore: {paymentsQuery.error.message}</div> : null}
       {!paymentsQuery.isLoading && !paymentsQuery.error && rows.length === 0 ? (
@@ -581,19 +602,37 @@ export default function PagamentiPage() {
               )}
             </div>
 
+            {(row.supplemental_breakdown || []).length ? (
+              <div className="payments-addon-list">
+                <strong>Integrazioni per corso</strong>
+                {(row.supplemental_breakdown || []).map((extra) => {
+                  const course = (row.corsi || []).find((item) => String(item.id) === String(extra.courseId))
+                  return (
+                    <div className="payments-addon-item" key={extra.id}>
+                      <div><b>{course?.nome || extra.name}</b><small>{extra.formula === 'conguaglio' ? 'Conguaglio mensile' : 'Mensile singolo'} · {euro(extra.amount)}</small></div>
+                      {extra.paid > 0 ? <span>Pagato</span>
+                        : <button type="button" onClick={() => collectSupplement(row, extra)} disabled={anyPaymentPending}>Incassa {euro(extra.amount)}</button>}
+                    </div>
+                  )
+                })}
+              </div>
+            ) : null}
             <div className="payments-compact-statusline">{paymentHeadline(row)}</div>
 
             <div className="payments-student-actions payments-student-actions--compact">
               {(row.stato_pagamento === 'pagato' || row.stato_pagamento === 'omaggio') ? (
                 <button type="button" className="payments-paid-btn" disabled><CheckCircle2 size={17} /> {row.stato_pagamento === 'omaggio' ? 'Omaggio registrato' : 'Pagamento registrato'}</button>
               ) : row.stato_pagamento === 'sospeso' ? null : (
-                <button type="button" className="payments-primary-btn" disabled={anyPaymentPending || (row.stato_pagamento !== 'gettone' && row.residuo <= 0)} onClick={() => openPaymentEditor(row)}>
-                  <CreditCard size={17} /> {row.stato_pagamento === 'gettone' ? 'Registra altro gettone' : row.stato_pagamento === 'parziale' ? 'Incassa residuo' : 'Registra pagamento'}
-                </button>
+                Number(row.residuo || 0) - Number(row.supplemental_remaining || 0) > 0.001
+                  || row.stato_pagamento === 'gettone'
+                  ? <button type="button" className="payments-primary-btn" disabled={anyPaymentPending} onClick={() => openPaymentEditor(row)}>
+                      <CreditCard size={17} /> {row.stato_pagamento === 'gettone' ? 'Registra altro gettone' : 'Incassa quota principale'}
+                    </button>
+                  : null
               )}
 
               {(row.stato_pagamento === 'pagato' || row.stato_pagamento === 'omaggio' || row.stato_pagamento === 'parziale' || row.stato_pagamento === 'sospeso') ? (
-                <button type="button" className="payments-secondary-btn" disabled={anyPaymentPending} onClick={() => markDue(row)}>
+                <button type="button" className="payments-secondary-btn" disabled={anyPaymentPending || (row.supplemental_breakdown || []).length > 0} title={(row.supplemental_breakdown || []).length ? 'Le quote integrative si aggiornano separatamente per proteggere il trimestrale.' : ''} onClick={() => markDue(row)}>
                   <RotateCcw size={16} /> Riapri pagamento
                 </button>
               ) : row.stato_pagamento === 'gettone' ? null : (
