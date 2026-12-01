@@ -631,7 +631,7 @@ async function upsertPackagePricingVersion({ enrollmentId, studentId, courseId, 
 }
 
 
-async function manageCourseMonthViaNova({ studentId, month, mode, courseId = null, courseIds = null, monthlyPrice = null }) {
+async function manageCourseMonthViaNova({ studentId, month, mode, courseId = null, courseIds = null, monthlyPrice = null, untilMonth = null }) {
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
   const token = sessionData?.session?.access_token
   if (sessionError || !token) throw new Error('Sessione Nova scaduta: accedi nuovamente.')
@@ -649,6 +649,7 @@ async function manageCourseMonthViaNova({ studentId, month, mode, courseId = nul
       month,
       ...(courseId ? { courseId } : {}),
       ...(courseIds ? { courseIds } : {}),
+      ...(untilMonth ? { untilMonth } : {}),
       ...(monthlyPrice !== null ? { monthlyPrice } : {}),
     }),
   })
@@ -661,12 +662,12 @@ async function manageCourseMonthViaNova({ studentId, month, mode, courseId = nul
 
 /** Cambia in modo atomico i corsi a partire dal mese indicato. Nessuna modifica
  * ai mesi precedenti, anche quando si aggiunge o si elimina retroattivamente. */
-export async function saveStudentCoursesForMonth({ studentId, month, courseIds = [] }) {
+export async function saveStudentCoursesForMonth({ studentId, month, courseIds = [], untilMonth = null }) {
   if (!studentId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month))) {
     throw new Error('Seleziona un allievo e un mese validi.')
   }
   if (!Array.isArray(courseIds)) throw new Error('Selezione corsi non valida.')
-  return manageCourseMonthViaNova({ studentId, month, mode: 'replace', courseIds })
+  return manageCourseMonthViaNova({ studentId, month, mode: 'replace', courseIds, untilMonth })
 }
 
 export async function addCourseParticipant({ courseId, studentId, tariffaMensile = null, effectiveMonth = null }) {
