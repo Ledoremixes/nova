@@ -22,9 +22,10 @@ import {
   WalletCards,
   X,
 } from 'lucide-react'
-import { addCourseParticipant, fetchOrchideaCourseCatalog, fetchOrchideaStudents, removeCourseParticipant } from '../api/orchideaEntities'
+import { fetchOrchideaCourseCatalog, fetchOrchideaStudents, saveStudentCoursesForMonth } from '../api/orchideaEntities'
 import {
   euro,
+  invalidatePaymentsReadCache,
   fetchStudentPaymentMonth,
   rollbackAllievoPackagePaymentResult,
   setAllievoMonthlyPayment,
@@ -179,8 +180,13 @@ export default function RegistraPagamentoPage() {
 
 
   const availableCourses = useMemo(
-    () => (courseCatalogQuery.data || []).filter((course) => course.attivo !== false),
-    [courseCatalogQuery.data],
+    () => (courseCatalogQuery.data || []).filter((course) => (
+      course.attivo !== false || (courseDetailsQuery.data?.enrollments || []).some(
+        (enrollment) => String(enrollment.corso_id) === String(course.id)
+          && enrollmentIsActiveForMonth(enrollment, month),
+      )
+    )),
+    [courseCatalogQuery.data, courseDetailsQuery.data, month],
   )
 
   const activeEnrollmentsForMonth = useMemo(
@@ -263,62 +269,17 @@ export default function RegistraPagamentoPage() {
     mutationFn: async () => {
       if (!selectedStudent?.id) throw new Error('Seleziona un corsista.')
       if (!courseDetailsQuery.data) throw new Error('Attendi il caricamento dei corsi attuali.')
-
-      const desired = new Set(courseDraftIds.map(String))
-      const current = new Set(activeEnrollmentByCourse.keys())
-      const toAdd = [...desired].filter((courseId) => !current.has(courseId))
-      const toRemove = [...current].filter((courseId) => !desired.has(courseId))
-
-      if (!toAdd.length && !toRemove.length) return { changed: false }
-
-      const added = []
-      const removedCourseIds = []
-
-      try {
-        for (const courseId of toAdd) {
-          const enrollment = await addCourseParticipant({
-            courseId,
-            studentId: selectedStudent.id,
-            tariffaMensile: null,
-            effectiveMonth: month,
-          })
-          if (enrollment?.id && enrollment?._nova_reused !== true) added.push(enrollment.id)
-        }
-
-        for (const courseId of toRemove) {
-          const enrollment = activeEnrollmentByCourse.get(courseId)
-          if (!enrollment?.id) continue
-          await removeCourseParticipant(enrollment.id, { effectiveMonth: month })
-          removedCourseIds.push(courseId)
-        }
-
-        return { changed: true, added: toAdd.length, removed: toRemove.length }
-      } catch (error) {
-        // Ripristino best-effort: se una delle modifiche fallisce, riportiamo il
-        // corsista alla situazione precedente per evitare configurazioni parziali.
-        for (const courseId of removedCourseIds.reverse()) {
-          try {
-            await addCourseParticipant({
-              courseId,
-              studentId: selectedStudent.id,
-              tariffaMensile: null,
-              effectiveMonth: month,
-            })
-          } catch {
-            // Il messaggio finale invita comunque al controllo se il rollback non riesce.
-          }
-        }
-        for (const enrollmentId of added.reverse()) {
-          try {
-            await removeCourseParticipant(enrollmentId)
-          } catch {
-            // best effort
-          }
-        }
-        throw new Error(error?.message || 'Non sono riuscito ad aggiornare i corsi. Nessun pagamento è stato registrato.')
-      }
+      // Un unico aggiornamento server/database in transazione: niente stati
+      // parziali fra i corsi aggiunti e quelli rimossi nello stesso mese.
+      return saveStudentCoursesForMonth({
+        studentId: selectedStudent.id,
+        month,
+        courseIds: [...new Set(courseDraftIds.map(String))],
+      })
     },
     onSuccess: async () => {
+      // Il pagamento selezionato e anche ogni mese successivo possono cambiare.
+      invalidatePaymentsReadCache()
       setSelectedPackageIds([])
       setPayCourses(null)
       setPartialMode(false)
@@ -328,7 +289,8 @@ export default function RegistraPagamentoPage() {
 
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['tesserato-details', selectedStudent?.id] }),
-        queryClient.invalidateQueries({ queryKey: ['guided-payment-student', selectedStudent?.id, month] }),
+        queryClient.invalidateQueries({ queryKey: ['atleta-details-courses'] }),
+        queryClient.invalidateQueries({ queryKey: ['guided-payment-student', selectedStudent?.id] }),
         queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] }),
         queryClient.invalidateQueries({ queryKey: ['orchidea-teacher-payouts'] }),
       ])
@@ -444,7 +406,9 @@ export default function RegistraPagamentoPage() {
   })
 
   function openCourseManager() {
-    const currentIds = (payment?.corsi || []).map((course) => String(course.id)).filter(Boolean)
+    const currentIds = courseDetailsQuery.data
+      ? [...activeEnrollmentByCourse.keys()]
+      : (payment?.corsi || []).map((course) => String(course.id)).filter(Boolean)
     setCourseDraftIds(currentIds)
     courseManagerMutation.reset()
     setCourseManagerOpen(true)
@@ -798,7 +762,7 @@ export default function RegistraPagamentoPage() {
               <div>
                 <span><BookOpenCheck size={18} /> Gestione corsi</span>
                 <h3>{fullName(selectedStudent)}</h3>
-                <p>Le modifiche decorrono da <strong>{monthLabel(month)}</strong>. I mesi precedenti restano invariati.</p>
+                <p>Modifica i corsi da <strong>{monthLabel(month)}</strong> in poi. Puoi scegliere anche un mese passato: gli altri mesi rimangono corretti secondo lo storico delle iscrizioni.</p>
               </div>
               <button type="button" onClick={closeCourseManager} disabled={courseManagerMutation.isPending} aria-label="Chiudi"><X size={20} /></button>
             </div>
