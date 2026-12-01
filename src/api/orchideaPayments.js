@@ -369,7 +369,14 @@ function normalizeDirectRows({ enrollments = [], students = [], courses = [], pa
       ? COURSE_MEMBERSHIP_FEE
       : 0
 
-    const displayQuota = selectedPackageTotal + Number(ledger.supplementalDue || 0) + membershipFeeCharged
+    // Con integrazioni su un trimestrale/annuale, la quota visualizzata è
+    // il totale del mese (es. 45 + 40), non 135 + 40: i 135 restano nel
+    // campo "totale pacchetto" come corrispettivo dei tre mesi.
+    const monthlyMainPortion = hasPackageCoverage && Number(ledger.packageDurationMonths || 0) > 1
+      && Number(ledger.supplementalDue || 0) > 0
+      ? Number(ledger.monthlyPaid || 0)
+      : selectedPackageTotal
+    const displayQuota = monthlyMainPortion + Number(ledger.supplementalDue || 0) + membershipFeeCharged
     const displayPaid = Number(ledger.paid || 0) + membershipFeeCharged
     const displayStatus = isGiftCoverage
       ? 'omaggio'
