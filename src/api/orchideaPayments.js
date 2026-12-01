@@ -200,6 +200,10 @@ function normalizePaymentRow(row = {}) {
     token_payments_count: Number(row.token_payments_count || 0),
     token_paid: Number(row.token_paid || 0),
     monthly_tuition_paid: Number(row.monthly_tuition_paid || 0),
+    supplemental_paid: Number(row.supplemental_paid || 0),
+    supplemental_due: Number(row.supplemental_due || 0),
+    supplemental_remaining: Number(row.supplemental_remaining || 0),
+    supplemental_breakdown: Array.isArray(row.supplemental_breakdown) ? row.supplemental_breakdown : [],
     token_breakdown: Array.isArray(row.token_breakdown) ? row.token_breakdown : [],
     teacher_allocation_course_ids: Array.isArray(row.teacher_allocation_course_ids) ? row.teacher_allocation_course_ids.map(String).filter(Boolean) : [],
     teacher_allocation_package_name: row.teacher_allocation_package_name || '',
@@ -286,10 +290,25 @@ function normalizeDirectRows({ enrollments = [], students = [], courses = [], pa
     const automaticPricing = resolveCoursePricing(row.corsi, packages, 'mensile')
     const monthlyListPrice = Number(automaticPricing?.prezzo ?? row.quota_mese ?? 0)
     const ledger = summarizeMonthlyTuitionPayments({ payments: relatedPayments, selectedMonth, totalDue: monthlyListPrice })
-    const teacherAllocationCourseIds = packageCourseIds(packages, {
+    const metadataCourseIds = packageCourseIds(packages, {
       packageId: ledger.packageId,
       packageName: ledger.packageName,
     })
+    // Le quote integrative hanno sempre il proprio corso: non devono
+    // redistribuire l'incasso di un trimestrale Bachata + Salsa su Lady Style.
+    const extraIds = new Set((ledger.supplementalBreakdown || []).map((item) => String(item.courseId)).filter(Boolean))
+    const primaryCount = Number(String(ledger.packageName || '').match(/\\b(\\d+)\\s+corsi?\\b/i)?.[1] || 0)
+    const bachataSalsa = /bachata\\s*\\+\\s*salsa/i.test(String(ledger.packageName || ''))
+    const explicitPrimary = bachataSalsa
+      ? row.corsi.filter((course) => /\\b(bachata|salsa)\\b/i.test(String(course.nome || ''))).map((course) => String(course.id))
+      : []
+    const inferredPrimary = row.corsi.filter((course) => !extraIds.has(String(course.id))).map((course) => String(course.id))
+    const teacherAllocationCourseIds = metadataCourseIds.length
+      ? metadataCourseIds
+      : explicitPrimary.length >= 2 ? explicitPrimary
+        : primaryCount && primaryCount === inferredPrimary.length && extraIds.size
+          ? inferredPrimary
+          : []
     const teacherTokenBreakdown = (ledger.tokenBreakdown || []).map((item) => ({
       ...item,
       course_ids: packageCourseIds(packages, { packageId: item.packageId, packageName: item.packageName }),
@@ -321,7 +340,7 @@ function normalizeDirectRows({ enrollments = [], students = [], courses = [], pa
       ? COURSE_MEMBERSHIP_FEE
       : 0
 
-    const displayQuota = selectedPackageTotal + membershipFeeCharged
+    const displayQuota = selectedPackageTotal + Number(ledger.supplementalDue || 0) + membershipFeeCharged
     const displayPaid = Number(ledger.paid || 0) + membershipFeeCharged
     const displayStatus = isGiftCoverage
       ? 'omaggio'
@@ -369,6 +388,10 @@ function normalizeDirectRows({ enrollments = [], students = [], courses = [], pa
       token_payments_count: ledger.tokenPaymentsCount,
       token_paid: ledger.tokenPaid,
       monthly_tuition_paid: ledger.monthlyPaid,
+      supplemental_paid: ledger.supplementalPaid || 0,
+      supplemental_due: ledger.supplementalDue || 0,
+      supplemental_remaining: ledger.supplementalRemaining || 0,
+      supplemental_breakdown: ledger.supplementalBreakdown || [],
       token_breakdown: teacherTokenBreakdown,
       teacher_allocation_course_ids: teacherAllocationCourseIds,
       teacher_allocation_package_name: ledger.packageName || automaticPricing?.nome || '',
