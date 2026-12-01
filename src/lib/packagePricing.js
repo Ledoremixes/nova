@@ -21,10 +21,12 @@ export function enrollmentIsActiveForMonth(row = {}, month) {
   const state = String(row.stato || row.status || '').trim().toLowerCase()
 
   if (['annullato', 'rimosso', 'cancellato', 'inactive', 'non_attivo'].includes(state)) return false
-  if (row.rinnovo_attivo === false) return false
 
   const start = row.data_inizio || row.data_iscrizione || row.created_at || null
   const end = row.data_fine || row.scadenza || null
+  // Una iscrizione terminata può comunque essere valida nei mesi precedenti
+  // alla chiusura. Il rinnovo disattivato non azzera lo storico del corsista.
+  if (row.rinnovo_attivo === false && !end) return false
 
   if (start && String(start).slice(0, 10) > endOfMonth) return false
   if (end && String(end).slice(0, 10) < startOfMonth) return false
