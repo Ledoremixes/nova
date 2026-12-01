@@ -662,7 +662,7 @@ async function manageCourseMonthViaNova({ studentId, month, mode, courseId = nul
 /** Cambia in modo atomico i corsi a partire dal mese indicato. Nessuna modifica
  * ai mesi precedenti, anche quando si aggiunge o si elimina retroattivamente. */
 export async function saveStudentCoursesForMonth({ studentId, month, courseIds = [] }) {
-  if (!studentId || !/^\\d{4}-(0[1-9]|1[0-2])$/.test(String(month))) {
+  if (!studentId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month))) {
     throw new Error('Seleziona un allievo e un mese validi.')
   }
   if (!Array.isArray(courseIds)) throw new Error('Selezione corsi non valida.')
