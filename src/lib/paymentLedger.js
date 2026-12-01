@@ -58,6 +58,10 @@ function isGiftPayment(row = {}) {
     || description.includes('omaggio')
 }
 
+export function isSupplementalCoursePayment(row = {}) {
+  return lower(row.tipo || row.type) === 'quota_aggiuntiva'
+}
+
 function isTokenPayment(row = {}) {
   const type = lower(row.tipo || row.type || row.categoria)
   const description = lower(row.descrizione || row.description || row.causale)
@@ -102,6 +106,23 @@ export function summarizeMonthlyTuitionPayments({ payments = [], selectedMonth, 
     .filter((row) => paymentMatchesAccountingMonth(row, selectedMonth))
     .filter(isTuitionPayment)
 
+  const supplementalRows = relevant.filter(isSupplementalCoursePayment)
+  const supplementalDue = supplementalRows.reduce((sum, item) => sum + asAmount(item.importo), 0)
+  const supplementalPaid = supplementalRows.reduce((sum, item) => (
+    sum + (isPaidState(item) && !isPausedState(item) ? asAmount(item.importo) : 0)
+  ), 0)
+  const supplementalRemaining = Math.max(0, supplementalDue - supplementalPaid)
+  const supplementalBreakdown = supplementalRows.map((item) => ({
+    id: item.id,
+    courseId: item.corso_id || null,
+    amount: asAmount(item.importo),
+    paid: isPaidState(item) && !isPausedState(item) ? asAmount(item.importo) : 0,
+    month: item.periodo || selectedMonth,
+    status: item.stato || 'da_pagare',
+    name: item.nova_package_name || item.descrizione || 'Quota integrativa',
+    formula: item.nova_package_type || 'singolo',
+  }))
+
   const tokenRows = relevant
     .filter(isTokenPayment)
     .filter((row) => isPaidState(row) && !isPausedState(row))
@@ -116,7 +137,7 @@ export function summarizeMonthlyTuitionPayments({ payments = [], selectedMonth, 
     paidAt: item.data_pagamento || item.pagato_il || null,
   }))
 
-  const nonTokenRelevant = relevant.filter((row) => !isTokenPayment(row))
+  const nonTokenRelevant = relevant.filter((row) => !isTokenPayment(row) && !isSupplementalCoursePayment(row))
   const canonicalRows = nonTokenRelevant
     .filter(isCanonicalMonthlyPayment)
     .sort((a, b) => paymentTimestamp(b) - paymentTimestamp(a))
@@ -133,7 +154,7 @@ export function summarizeMonthlyTuitionPayments({ payments = [], selectedMonth, 
     && (authoritative.nova_coverage_complete === true
       || (isPaidState(authoritative) && asAmount(authoritative.importo ?? authoritative.amount) > 0)),
   )
-  if (tokenRows.length > 0 && !authoritativeMonthlyPaid) {
+  if (tokenRows.length > 0 && !authoritativeMonthlyPaid && !supplementalRows.length) {
     const latestToken = tokenRows[0]
     return {
       paid: tokenPaid,
@@ -194,19 +215,25 @@ export function summarizeMonthlyTuitionPayments({ payments = [], selectedMonth, 
   const calculatedResidue = Math.max(due - paid, 0)
   const giftCoverage = Boolean(authoritative && isGiftPayment(authoritative) && isPaidState(authoritative) && !paused)
   const packageCoverageComplete = authoritative?.nova_coverage_complete === true || giftCoverage
+  const baseResidue = paused || packageCoverageComplete ? 0 : calculatedResidue
+  const residue = baseResidue + supplementalRemaining
   let status = 'da_pagare'
   if (paused) status = 'sospeso'
+  else if (supplementalRemaining > 0) status = paid + supplementalPaid > 0 ? 'parziale' : 'da_pagare'
   else if (giftCoverage) status = 'omaggio'
   else if (packageCoverageComplete) status = 'pagato'
-  else if (due > 0 && paid >= due) status = 'pagato'
-  else if (paid > 0) status = 'parziale'
-  const residue = paused || packageCoverageComplete ? 0 : calculatedResidue
+  else if (due > 0 && paid + supplementalPaid >= due) status = 'pagato'
+  else if (paid + supplementalPaid > 0) status = 'parziale'
 
   return {
-    paid: paid + tokenPaid,
-    rawPaid: rawPaid + tokenPaid,
+    paid: paid + supplementalPaid + tokenPaid,
+    rawPaid: rawPaid + supplementalPaid + tokenPaid,
     monthlyPaid: paid,
     rawMonthlyPaid: rawPaid,
+    supplementalPaid,
+    supplementalDue,
+    supplementalRemaining,
+    supplementalBreakdown,
     tokenBreakdown,
     residue,
     status,
