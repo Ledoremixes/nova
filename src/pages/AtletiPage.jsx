@@ -4,6 +4,7 @@ import { BadgeCheck, BookOpenCheck, CheckCircle2, Download, IdCard, Mail, Phone,
 import { useAuth } from '../context/authContext'
 import { addCourseParticipant, fetchOrchideaCourses, fetchOrchideaStudents, removeCourseParticipantForMonth, updateTesserato } from '../api/orchideaEntities'
 import { fetchTesseratoDetails } from '../api/tesserati'
+import { invalidatePaymentsReadCache } from '../api/orchideaPayments'
 import { fetchPackagesCatalog } from '../api/packagesCatalog'
 import { COURSE_MEMBERSHIP_FEE, EVENT_MEMBERSHIP_FEE, fetchMembershipFeeRecords, markConvertedCorsistaMembership, resolveMembershipFeeState, setMembershipFeePaidAmount } from '../api/membershipFees'
 import { resolveCoursePricing } from '../lib/coursePriceList'
@@ -102,6 +103,7 @@ export default function AtletiPage() {
   const addCourseMutation = useMutation({
     mutationFn: addCourseParticipant,
     onSuccess: (result) => {
+      invalidatePaymentsReadCache()
       setCourseFeedback(result?._nova_reused
         ? 'L’allievo era già iscritto a questo corso: iscrizione verificata, nessun duplicato creato.'
         : 'Corso aggiunto correttamente alla scheda dell’allievo.')
@@ -115,6 +117,7 @@ export default function AtletiPage() {
   const removeCourseMutation = useMutation({
     mutationFn: removeCourseParticipantForMonth,
     onSuccess: () => {
+      invalidatePaymentsReadCache()
       queryClient.invalidateQueries({ queryKey: ['atleta-details-courses'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-courses'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] })
