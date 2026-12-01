@@ -239,10 +239,15 @@ export default function RegistraPagamentoPage() {
   const effectivePayMembership = payMembership || mustPayMembership
   const defaultPayCourses = Boolean(
     payment
+    && payment.package_coverage_complete !== true
     && Number(payment.residuo || 0) > 0
     && !['pagato', 'omaggio', 'sospeso'].includes(payment.stato_pagamento),
   )
-  const effectivePayCourses = payCourses === null ? defaultPayCourses : payCourses
+  // Un residuo che deriva SOLO dall'integrazione non deve mai modificare la
+  // rata del pacchetto principale gia coperto (es. trimestrale 135 euro).
+  const effectivePayCourses = payment?.package_coverage_complete === true
+    ? false
+    : payCourses === null ? defaultPayCourses : payCourses
   const maxCourseAmount = selectedPackage?.tipo === 'residuo'
     ? Number(payment?.residuo || 0)
     : Number(selectedPackage?.prezzo || 0)
