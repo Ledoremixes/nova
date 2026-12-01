@@ -354,7 +354,7 @@ export default function RegistraPagamentoPage() {
   function submitAddonPayment() {
     const value = Number(addonAmount)
     if (!selectedStudent?.id || !addonCourseId || !Number.isFinite(value) || value <= 0 ||
-        Math.round(value * 100) !== Math.round(value * 10000) / 100) return
+        Math.abs(Math.round(value * 100) - value * 100) > 0.000001) return
     addonMutation.mutate({
       studentId: selectedStudent.id, courseId: addonCourseId, month,
       months: Number(addonMonths), amount: Math.round(value * 100) / 100,
