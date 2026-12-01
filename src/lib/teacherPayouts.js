@@ -172,6 +172,22 @@ function distributeStudentPayment(row = {}, { month = '', tokenRules = [] } = {}
     }))
   }
 
+  // Ogni quota integrativa viene remunerata SOLO per il corso esplicito:
+  // conserva il trimestre originale e non ripartisce Lady Style su Salsa/Bachata.
+  for (const [index, extra] of (row.supplemental_breakdown || []).entries()) {
+    const paidExtra = amount(extra.paid)
+    if (paidExtra <= 0) continue
+    const target = allCourses.find((course) => String(course.id) === String(extra.courseId))
+    if (!target) continue
+    rows.push(...allocateAmount({
+      row: { ...row, pagamento_id: extra.id || row.pagamento_id },
+      courses: [target],
+      value: paidExtra,
+      source: `integrativa-${index + 1}`,
+      packageName: extra.name || 'Mensile singolo',
+    }))
+  }
+
   // Per evitare errori di attribuzione: se un gettone non ha il corso
   // esplicito e l'allievo segue più corsi, non si può scegliere un corso
   // presunto. Se il pacchetto copre più corsi, ripartiamo sull'INTERA
