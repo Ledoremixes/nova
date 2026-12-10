@@ -1584,3 +1584,17 @@
     width: 100%;
   }
 }
+
+/* Cessazione corsista con scelta decorrenza: desktop, tablet e mobile. */
+.atleti-course-effective-month{display:grid;gap:6px;max-width:320px;margin-top:12px;font-size:12px;color:#625b78;font-weight:650}
+.atleti-course-effective-month input,.atleti-cessation-field input{width:100%;min-height:43px;box-sizing:border-box;padding:9px 12px;border:1px solid #dcd9e9;border-radius:11px;background:#fff;color:#2d2448;font-size:15px}
+.atleti-cessation-overlay{z-index:1400;display:grid;place-items:center;padding:16px}
+.atleti-cessation-card{width:min(490px,100%);max-height:calc(100dvh - 32px);overflow-y:auto;box-sizing:border-box;padding:24px;border-radius:18px}
+.atleti-cessation-header h3{margin:0 0 6px;font-size:19px;color:#211d31}
+.atleti-cessation-header p{margin:0 0 20px;font-size:13px;color:#756e82}
+.atleti-cessation-field{display:grid;gap:8px;font-size:13px}
+.atleti-cessation-field strong{font-weight:750}
+.atleti-cessation-explanation{margin:18px 0;padding:13px 15px;border-radius:12px;background:#f8f6ff;border:1px solid #e8e1fa;color:#625678;font-size:12px;line-height:1.55}
+.atleti-cessation-actions{display:flex;justify-content:flex-end;align-items:center;gap:10px;flex-wrap:wrap}
+.atleti-cessation-actions button{min-height:42px}
+@media(max-width:600px){.atleti-cessation-card{padding:18px}.atleti-cessation-actions button{flex:1;min-width:0}.atleti-course-effective-month{max-width:none}}
