@@ -316,6 +316,24 @@ async function handleTeacherAdmin(req, res, db, role) {
 }
 
 
+async function handleStudentCessation(req, res, db, operator) {
+  if (!['admin', 'user'].includes(String(operator.role || '').toLowerCase())) {
+    return json(res, 403, { error: 'Non autorizzato a terminare le iscrizioni dei corsisti.' })
+  }
+  const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {}
+  const studentId = String(b.studentId || '')
+  const month = String(b.month || '')
+  if (!UUID_RE.test(studentId) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    return json(res, 400, { error: 'Seleziona un corsista e un mese di cessazione valido.' })
+  }
+  const { data, error } = await db.rpc('nova_cessa_corsista_dal_mese', {
+    p_tesseramento_id: studentId,
+    p_mese: month + '-01',
+  })
+  if (error) throw Object.assign(new Error(error.message || 'Cessazione corsista non riuscita.'), { status: 409 })
+  return json(res, 200, { ok: true, result: data })
+}
+
 async function handleStudentCourseMonths(req, res, db) {
   // La chiave service-role resta sul server; il richiedente deve essere un
   // operatore Nova verificato da requireNovaOperator().
@@ -417,6 +435,9 @@ export default async function handler(req, res) {
     const operator = await requireNovaOperator(req)
     if (req.method === 'POST' && req.body?.operation === 'supplemental-course-payment') {
       return await handleSupplementalCoursePayments(req, res, orchideaAdminClient(), operator)
+    }
+    if (req.method === 'POST' && req.body?.operation === 'student-cessation') {
+      return await handleStudentCessation(req, res, orchideaAdminClient(), operator)
     }
     if (req.method === 'POST' && req.body?.operation === 'student-course-months') {
       return await handleStudentCourseMonths(req, res, orchideaAdminClient())
