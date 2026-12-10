@@ -631,6 +631,31 @@ async function upsertPackagePricingVersion({ enrollmentId, studentId, courseId, 
 }
 
 
+/** Rimozione del ruolo corsista con cessazione atomica di tutti i corsi
+ * dal mese scelto. L'anagrafica, le quote già riscosse e lo storico restano. */
+export async function ceaseStudentCoursesForMonth({ studentId, month }) {
+  if (!studentId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(String(month))) {
+    throw new Error('Seleziona un corsista e un mese di cessazione valido.')
+  }
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
+  const token = sessionData?.session?.access_token
+  if (sessionError || !token) throw new Error('Sessione Nova scaduta: accedi nuovamente.')
+  const response = await fetch('/api/orchidea-payments-read', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ operation: 'student-cessation', studentId, month }),
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || data.ok !== true) {
+    throw new Error(data.error || 'Impossibile terminare i corsi e il ruolo corsista.')
+  }
+  return data.result || {}
+}
+
 async function manageCourseMonthViaNova({ studentId, month, mode, courseId = null, courseIds = null, monthlyPrice = null, untilMonth = null }) {
   const { data: sessionData, error: sessionError } = await supabase.auth.getSession()
   const token = sessionData?.session?.access_token
