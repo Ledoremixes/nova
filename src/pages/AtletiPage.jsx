@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { BadgeCheck, BookOpenCheck, CheckCircle2, Download, IdCard, Mail, Phone, Plus, Search, ShieldCheck, Sparkles, Trash2, UserCheck } from 'lucide-react'
 import { useAuth } from '../context/authContext'
-import { addCourseParticipant, fetchOrchideaCourses, fetchOrchideaStudents, removeCourseParticipantForMonth, updateTesserato } from '../api/orchideaEntities'
+import { addCourseParticipant, ceaseStudentCoursesForMonth, fetchOrchideaCourses, fetchOrchideaStudents, removeCourseParticipantForMonth, updateTesserato } from '../api/orchideaEntities'
 import { fetchTesseratoDetails } from '../api/tesserati'
 import { invalidatePaymentsReadCache } from '../api/orchideaPayments'
 import { fetchPackagesCatalog } from '../api/packagesCatalog'
@@ -47,6 +47,10 @@ export default function AtletiPage() {
   const [selected, setSelected] = useState(null)
   const [selectedCourseId, setSelectedCourseId] = useState('')
   const [courseFeedback, setCourseFeedback] = useState('')
+  const [courseEffectiveMonth, setCourseEffectiveMonth] = useState(() => new Date().toISOString().slice(0, 7))
+  const [cessationTarget, setCessationTarget] = useState(null)
+  const [cessationMonth, setCessationMonth] = useState(() => new Date().toISOString().slice(0, 7))
+  const [cessationFeedback, setCessationFeedback] = useState('')
 
   const studentsQuery = useQuery({
     queryKey: ['orchidea-atleti-corsisti'],
@@ -100,6 +104,40 @@ export default function AtletiPage() {
     },
   })
 
+  const cessationMutation = useMutation({
+    mutationFn: ceaseStudentCoursesForMonth,
+    onSuccess: (result) => {
+      invalidatePaymentsReadCache()
+      const targetId = cessationTarget?.id
+      setCessationTarget(null)
+      setCessationFeedback(`Cessazione dal mese ${result.from_month}: ${result.closed_courses} corsi chiusi e ${result.cancelled_future_courses} iscrizioni future annullate. Storico e incassi conservati.`)
+      setSelected((previous) => previous?.id === targetId
+        ? { ...previous, is_corsista: false, raw: { ...(previous.raw || {}), is_corsista: false } }
+        : previous)
+      for (const key of [
+        ['orchidea-atleti-corsisti'], ['tesseramenti-orchidea'],
+        ['atleta-details-courses'], ['tesserato-details'],
+        ['guided-payment-student'], ['orchidea-allievi-payments'],
+        ['orchidea-teacher-payouts'],
+      ]) queryClient.invalidateQueries({ queryKey: key })
+    },
+  })
+
+  function openStudentCourses(row) {
+    setSelected(row)
+    setCourseEffectiveMonth(new Date().toISOString().slice(0, 7))
+    setCourseFeedback('')
+  }
+
+  function confirmCourseRemoval(item) {
+    const courseName = item.corsi?.nome || 'questo corso'
+    if (!window.confirm(`Terminare ${courseName} dal mese ${courseEffectiveMonth}? I mesi precedenti e i pagamenti già registrati non saranno cancellati.`)) return
+    setCourseFeedback('')
+    removeCourseMutation.mutate({
+      studentId: selected.id, courseId: item.corso_id, month: courseEffectiveMonth,
+    })
+  }
+
   const addCourseMutation = useMutation({
     mutationFn: addCourseParticipant,
     onSuccess: (result) => {
@@ -128,13 +166,13 @@ export default function AtletiPage() {
   const courses = coursesQuery.data || []
   const details = detailsQuery.data || { enrollments: [], payments: [] }
   const currentMonth = new Date().toISOString().slice(0, 7)
-  const activeEnrollments = (details.enrollments || []).filter((item) => enrollmentIsActiveForMonth(item, currentMonth))
+  const activeEnrollments = (details.enrollments || []).filter((item) => enrollmentIsActiveForMonth(item, courseEffectiveMonth))
   const membershipChargeMonth = firstMembershipChargeMonth(details.enrollments || [], currentMonth)
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
     return rows.filter((row) => {
-      if (onlyCorsisti && !row.is_corsista) return false
+      if (onlyCorsisti && !row.is_corsista && !term) return false
       if (!term) return true
       return [fullName(row), row.email, row.telefono, row.cf, row.numero_tessera]
         .some((value) => String(value || '').toLowerCase().includes(term))
@@ -168,6 +206,12 @@ export default function AtletiPage() {
 
   async function toggleCorsista(row) {
     if (!canEdit) return
+    if (row.is_corsista) {
+      setCessationTarget(row)
+      setCessationMonth(new Date().toISOString().slice(0, 7))
+      cessationMutation.reset()
+      return
+    }
     if (!row.is_corsista) {
       try {
         await markConvertedCorsistaMembership(row)
@@ -270,10 +314,12 @@ export default function AtletiPage() {
           <label className="atleti-filter-switch">
             <input type="checkbox" checked={onlyCorsisti} onChange={(e) => setOnlyCorsisti(e.target.checked)} />
             <span className="atleti-filter-switch__track"><span /></span>
-            <span className="atleti-filter-switch__copy"><strong>Solo corsisti</strong><small>{onlyCorsisti ? 'Filtro attivo' : 'Mostra tutti gli atleti'}</small></span>
+            <span className="atleti-filter-switch__copy"><strong>Solo corsisti</strong><small>{onlyCorsisti ? 'Ricerca inclusi ex corsisti' : 'Mostra tutti i tesserati ed ex corsisti'}</small></span>
           </label>
         </div>
 
+        {cessationFeedback ? <div className="info-box" role="status">{cessationFeedback}</div> : null}
+        {updateMutation.error ? <p className="form-error">{updateMutation.error.message}</p> : null}
         {studentsQuery.isLoading ? <p>Caricamento atleti…</p> : null}
         {studentsQuery.error ? <p className="form-error">Errore: {studentsQuery.error.message}</p> : null}
 
@@ -291,13 +337,41 @@ export default function AtletiPage() {
                   <td>{row.numero_tessera || '—'}</td>
                   <td><span className={row.is_corsista ? 'nova-pill nova-pill--ok' : 'nova-pill nova-pill--neutral'}>{row.is_corsista ? 'Corsista' : 'Tesserato'}</span></td>
                   <td>{row.is_corsista ? <span className={`atleti-membership-pill is-${feeState.status}`}>{feeState.status === 'paid' ? 'Pagata €25' : feeState.status === 'partial' ? (Number(feeState.paid_amount) === EVENT_MEMBERSHIP_FEE ? 'Serata €3 · +€22' : `Parziale €${feeState.paid_amount} · +€${feeState.remaining}`) : 'Da pagare €25'}</span> : <span className="nova-pill nova-pill--neutral">—</span>}</td>
-                  <td><div className="rowActions"><button className="actionBtn atleti-action-course" onClick={() => setSelected(row)}>Scheda corsi</button>{canEdit ? <button className={`actionBtn atleti-action-role ${row.is_corsista ? 'is-remove' : 'is-add'}`} onClick={() => toggleCorsista(row)}>{row.is_corsista ? 'Rimuovi corsista' : 'Rendi corsista'}</button> : null}</div></td>
+                  <td><div className="rowActions"><button className="actionBtn atleti-action-course" onClick={() => openStudentCourses(row)}>Scheda corsi</button>{canEdit ? <button className={`actionBtn atleti-action-role ${row.is_corsista ? 'is-remove' : 'is-add'}`} onClick={() => toggleCorsista(row)}>{row.is_corsista ? 'Rimuovi corsista' : 'Rendi corsista'}</button> : null}</div></td>
                 </tr>
               })}
             </tbody>
           </table>
         </div>
       </div>
+
+      {cessationTarget ? (
+        <div className="modalOverlay atleti-cessation-overlay" onClick={() => { if (!cessationMutation.isPending) setCessationTarget(null) }}>
+          <div className="modalCard atleti-cessation-card" role="dialog" aria-modal="true" aria-label="Termina iscrizioni del corsista" onClick={(event) => event.stopPropagation()}>
+            <div className="atleti-cessation-header">
+              <h3>Termina corsi e rimuovi corsista</h3>
+              <p>{fullName(cessationTarget)} · {cessationTarget.numero_tessera || 'tesserato'}</p>
+            </div>
+            <label className="atleti-cessation-field">
+              <strong>Da quale mese non deve più essere conteggiato?</strong>
+              <input type="month" value={cessationMonth} onChange={(event) => setCessationMonth(event.target.value)} />
+            </label>
+            <p className="atleti-cessation-explanation">
+              Tutti i corsi terminano dal mese selezionato e la persona diventa un semplice tesserato.
+              I mesi precedenti, lo storico e gli incassi già registrati restano invariati.
+              I pagamenti eventualmente incassati in anticipo non vengono rimborsati automaticamente.
+            </p>
+            {cessationMutation.error ? <p className="form-error" role="alert">{cessationMutation.error.message}</p> : null}
+            <div className="atleti-cessation-actions">
+              <button type="button" className="actionBtn" disabled={cessationMutation.isPending} onClick={() => setCessationTarget(null)}>Annulla</button>
+              <button type="button" className="topbar__button topbar__button--primary" disabled={!/^\d{4}-(0[1-9]|1[0-2])$/.test(cessationMonth) || cessationMutation.isPending}
+                onClick={() => cessationMutation.mutate({ studentId: cessationTarget.id, month: cessationMonth })}>
+                {cessationMutation.isPending ? 'Chiusura corsi…' : 'Conferma cessazione'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {selected ? (
         <div className="modalOverlay student-profile-overlay" onClick={() => setSelected(null)}>
@@ -430,7 +504,11 @@ export default function AtletiPage() {
               <div className="atleti-linked-courses-head">
                 <div>
                   <h3>Corsi collegati</h3>
-                  <p>Riepilogo corsi inclusi nel pacchetto del corsista.</p>
+                  <p>Consulta anche un mese passato per terminare retroattivamente un corso, senza perdere i pagamenti incassati.</p>
+                  <label className="atleti-course-effective-month">
+                    Mese da controllare / decorrenza delle rimozioni
+                    <input type="month" value={courseEffectiveMonth} onChange={(event) => setCourseEffectiveMonth(event.target.value || currentMonth)} />
+                  </label>
                 </div>
                 <span className="nova-pill nova-pill--neutral">{activeEnrollments.length} totali</span>
               </div>
@@ -457,7 +535,7 @@ export default function AtletiPage() {
                         ) : null}
                       </div>
                     </div>
-                    {canEdit ? <button className="payments-icon-btn danger atleti-remove-course-btn" onClick={() => removeCourseMutation.mutate({ studentId: selected.id, courseId: item.corso_id, month: currentMonth })} disabled={removeCourseMutation.isPending}><Trash2 size={15} /></button> : null}
+                    {canEdit ? <button className="payments-icon-btn danger atleti-remove-course-btn" onClick={() => confirmCourseRemoval(item)} title={`Termina corso da ${courseEffectiveMonth}`} disabled={removeCourseMutation.isPending}><Trash2 size={15} /></button> : null}
                   </div>
                 ))}
               </div>
