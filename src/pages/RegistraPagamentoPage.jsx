@@ -160,10 +160,9 @@ export default function RegistraPagamentoPage() {
     refetchOnMount: 'always',
   })
 
-  const students = useMemo(
-    () => (studentsQuery.data || []).filter((student) => student.is_corsista === true),
-    [studentsQuery.data],
-  )
+  // Anche gli ex corsisti devono poter essere cercati per correggere periodi
+  // passati o terminare corsi rimasti attivi dopo la cessazione.
+  const students = useMemo(() => studentsQuery.data || [], [studentsQuery.data])
 
   const matches = useMemo(() => {
     const term = normalizeSearch(search)
@@ -627,7 +626,7 @@ export default function RegistraPagamentoPage() {
                     {matches.length ? matches.map((student) => (
                       <button type="button" key={student.id} onClick={() => selectStudent(student)}>
                         <span className="guided-payment-avatar">{initials(student)}</span>
-                        <span><strong>{fullName(student)}</strong><small>{student.numero_tessera || student.cf || student.telefono || 'Corsista'}</small></span>
+                        <span><strong>{fullName(student)}</strong><small>{student.numero_tessera || student.cf || student.telefono || 'Tesserato'}{student.is_corsista === false ? ' · Ex corsista / tesserato' : ''}</small></span>
                         <Check size={18} />
                       </button>
                     )) : <div className="guided-payment-empty">Nessun corsista trovato.</div>}
@@ -637,7 +636,7 @@ export default function RegistraPagamentoPage() {
             ) : (
               <div className="guided-payment-selected-person">
                 <span className="guided-payment-avatar guided-payment-avatar--large">{initials(selectedStudent)}</span>
-                <div><strong>{fullName(selectedStudent)}</strong><small>{selectedStudent.numero_tessera || selectedStudent.cf}</small></div>
+                <div><strong>{fullName(selectedStudent)}</strong><small>{selectedStudent.numero_tessera || selectedStudent.cf}{selectedStudent.is_corsista === false ? ' · Non più corsista' : ''}</small></div>
                 <button type="button" onClick={clearStudent}>Cambia</button>
               </div>
             )}
@@ -656,6 +655,12 @@ export default function RegistraPagamentoPage() {
                 <button type="button" onClick={() => changeMonth(1)} aria-label="Mese successivo"><ChevronRight size={20} /></button>
               </div>
 
+              {selectedStudent?.is_corsista === false ? (
+                <div className="guided-payment-info">
+                  <BookOpenCheck size={18} />
+                  Questa persona non è più corsista. Puoi controllare i mesi passati e usare “Aggiungi / elimina corsi” per chiudere eventuali iscrizioni rimaste aperte.
+                </div>
+              ) : null}
               {paymentQuery.isFetching ? <div className="guided-payment-loading">Controllo il saldo di {monthLabel(month)}…</div> : null}
               {paymentQuery.isError ? <div className="guided-payment-error">{paymentQuery.error?.message || 'Errore caricamento saldo.'}</div> : null}
 
