@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
-import { COURSE_PRICE_LIST, enrichPackagePricingMetadata } from '../lib/coursePriceList'
+import { normalizePackage, parseMetadata } from '../lib/paymentAllocation.js'
+import { COURSE_PRICE_LIST } from '../lib/coursePriceList'
 
 const SECTION_KEY = 'pagamenti'
 const LIST_KEY = 'pacchetti_corsi'
@@ -14,42 +15,6 @@ export function invalidatePackagesCatalogCache() {
   packagesCache = null
   packagesCacheExpiresAt = 0
   packagesInFlight = null
-}
-
-function parseMetadata(value) {
-  if (!value) return {}
-  try {
-    const parsed = JSON.parse(value)
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function normalizePackage(row = {}) {
-  const metadata = row._metadata || parseMetadata(row.value)
-  const type = metadata.tipo || row.tipo || 'mensile'
-  return enrichPackagePricingMetadata({
-    id: row.id,
-    nome: row.nome || row.label || 'Pacchetto',
-    tipo: type,
-    durata_mesi: type === 'gettone' ? 1 : Math.max(1, Number(metadata.durata_mesi ?? row.durata_mesi ?? 1)),
-    prezzo: Math.max(0, Number(metadata.prezzo ?? row.prezzo ?? 0)),
-    descrizione: metadata.descrizione ?? row.descrizione ?? '',
-    pricing_key: metadata.pricing_key ?? row.pricing_key ?? null,
-    pricing_key_explicit: Object.prototype.hasOwnProperty.call(metadata, 'pricing_key'),
-    pricing_group: metadata.pricing_group ?? row.pricing_group ?? null,
-    pricing_period: metadata.pricing_period ?? row.pricing_period ?? null,
-    // Le formule del listino automatico non devono mai essere legate manualmente ai corsi:
-    // vengono rilevate da Nova in base alla combinazione di corsi dell'allievo.
-    course_ids: metadata.pricing_key
-      ? []
-      : (Array.isArray(metadata.course_ids) ? metadata.course_ids.map(String).filter(Boolean) : []),
-    attivo: row.attivo !== undefined ? row.attivo !== false : row.is_active !== false,
-    ordine: Number(row.ordine ?? row.sort_order ?? 0),
-    created_at: row.created_at || null,
-    updated_at: row.updated_at || null,
-  })
 }
 
 function metadataForPackage(payload) {

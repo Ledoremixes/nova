@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   BookOpenCheck,
@@ -32,11 +32,8 @@ import {
   updateOrchideaTeacher,
 } from '../api/orchideaEntities'
 import { generateTeacherContractPdf } from '../utils/teacherContractPdf'
-import { fetchAllieviPaymentsMonth } from '../api/orchideaPayments'
-import { buildTeacherMonthlyPayouts } from '../lib/teacherPayouts'
-import { fetchTeacherTokenRules } from '../api/teacherTokenRules'
 import SignedContractsPanel from '../components/staff/SignedContractsPanel'
-import { syncNovaTeacherPayouts } from '../lib/teacherCompensationSync'
+import { loadTeacherMonth } from '../lib/teacherCompensationSync'
 import { supabase } from '../api/supabase'
 
 const CONTRACT_DEFAULTS_KEY = 'nova.teacherContractDefaults.v2'
@@ -277,18 +274,15 @@ function payloadFromContract(row, contract) {
   }
 }
 
-const currentMonth = new Date().toISOString().slice(0, 7)
+const currentMonth = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' }).slice(0, 7)
 
 export default function InsegnantiPage() {
   const { role } = useAuth()
   const isAdmin = role === 'admin'
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
-  const [compensationSyncStatus, setCompensationSyncStatus] = useState('idle')
-  const [compensationSyncError, setCompensationSyncError] = useState('')
   const [historySyncState, setHistorySyncState] = useState('') 
   const [historySyncBusy, setHistorySyncBusy] = useState(false)
-  const historyAutoSyncStarted = useRef(false)
   const [month, setMonth] = useState(currentMonth)
   const [isOpen, setIsOpen] = useState(false)
   const [editing, setEditing] = useState(null)
@@ -308,23 +302,38 @@ export default function InsegnantiPage() {
     queryFn: fetchOrchideaCourses,
   })
 
-  // I compensi usano la stessa sorgente autorevole della sezione Pagamenti.
-  // Così un pagamento visibile in Pagamenti non può più risultare invisibile qui.
-  const payoutPaymentsQuery = useQuery({
-    queryKey: ['orchidea-allievi-payments', { month, search: '', courseId: 'all', status: 'all' }],
-    queryFn: () => fetchAllieviPaymentsMonth({ month, search: '', courseId: 'all', status: 'all' }),
+  // Un riepilogo per mese, indipendente dalla ricerca. Lo storico già
+  // pubblicato si ricalcola soltanto su richiesta dell'amministratore.
+  const current = month === currentMonth()
+  const monthQuery = useQuery({
+    queryKey: ['nova-teacher-month', month, isAdmin],
+    queryFn: () => loadTeacherMonth({ supabase, month, sync: isAdmin && current }),
+    enabled: !!month && !!role,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchInterval: current ? 60000 : false,
+    retry: 1,
   })
-
-  const tokenRulesQuery = useQuery({
-    queryKey: ['nova-teacher-token-rules'],
-    queryFn: fetchTeacherTokenRules,
-    staleTime: 30_000,
+  const recalculate = useMutation({
+    mutationFn: target => loadTeacherMonth({ supabase, month: target, sync: true }),
+    onSuccess: data => queryClient.setQueryData(['nova-teacher-month', data.month, true], data),
   })
+  const updating = monthQuery.isFetching || recalculate.isPending || historySyncBusy
+  const failure = monthQuery.error || (recalculate.variables === month && recalculate.error)
+  const published = !failure && monthQuery.data?.month === month ? monthQuery.data : null
+  const payouts = published?.payouts || []
+  const byId = new Map(payouts.map(p => [p.teacher_id, p]))
+  const totalPayouts = payouts.reduce((sum, item) => sum + item.total, 0)
+  const syncTime = payouts[0]?.synced_at && new Date(payouts[0].synced_at).toLocaleString('it-IT', { timeZone: 'Europe/Rome' })
+  const amountLabel = payout => monthQuery.isLoading || recalculate.isPending ? 'Calcolo…'
+    : payout ? money(payout.total) : 'Non disponibile'
 
   const createMutation = useMutation({
     mutationFn: createOrchideaTeacher,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orchidea-teachers'] })
+      queryClient.invalidateQueries({ queryKey: ['nova-teacher-month'] })
       closeModal()
     },
   })
@@ -333,6 +342,7 @@ export default function InsegnantiPage() {
     mutationFn: ({ row, payload }) => updateOrchideaTeacher(row, payload),
     onSuccess: (updated) => {
       queryClient.invalidateQueries({ queryKey: ['orchidea-teachers'] })
+      queryClient.invalidateQueries({ queryKey: ['nova-teacher-month'] })
       if (selectedTeacher?.id === updated.id) setSelectedTeacher(updated)
       closeModal()
     },
@@ -342,6 +352,7 @@ export default function InsegnantiPage() {
     mutationFn: deleteOrchideaTeacher,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orchidea-teachers'] })
+      queryClient.invalidateQueries({ queryKey: ['nova-teacher-month'] })
       setSelectedTeacher(null)
     },
   })
@@ -351,6 +362,7 @@ export default function InsegnantiPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orchidea-courses-for-teachers'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] })
+      queryClient.invalidateQueries({ queryKey: ['nova-teacher-month'] })
       setCourseToAssign('')
     },
   })
@@ -360,6 +372,7 @@ export default function InsegnantiPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orchidea-courses-for-teachers'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] })
+      queryClient.invalidateQueries({ queryKey: ['nova-teacher-month'] })
     },
   })
 
@@ -369,51 +382,15 @@ export default function InsegnantiPage() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orchidea-courses-for-teachers'] })
       queryClient.invalidateQueries({ queryKey: ['orchidea-allievi-payments'] })
+      queryClient.invalidateQueries({ queryKey: ['nova-teacher-month'] })
     },
   })
 
   const teachers = teachersQuery.data || []
   const courses = useMemo(() => coursesQuery.data || [], [coursesQuery.data])
-  const payoutPaymentRows = useMemo(() => payoutPaymentsQuery.data || [], [payoutPaymentsQuery.data])
-  const tokenRules = tokenRulesQuery.data || []
-  const payouts = useMemo(() => buildTeacherMonthlyPayouts({
-    teachers,
-    courses,
-    paymentRows: payoutPaymentRows,
-    month,
-    tokenRules,
-  }), [teachers, courses, payoutPaymentRows, month, tokenRulesQuery.data])
-  const payoutsByName = useMemo(() => new Map(payouts.map((item) => [norm(item.teacher_name), item])), [payouts])
-  const totalPayouts = payouts.reduce((sum, item) => sum + Number(item.total || 0), 0)
-
-  // Publish exactly the numbers Nova is showing. Skip incomplete/loading/error
-  // data; otherwise a temporary read failure could overwrite valid amounts with zero.
-  useEffect(() => {
-    if (!isAdmin || teachersQuery.isFetching || coursesQuery.isFetching ||
-        payoutPaymentsQuery.isFetching || tokenRulesQuery.isFetching || !tokenRulesQuery.isSuccess || teachersQuery.error ||
-        coursesQuery.error || payoutPaymentsQuery.error || !payouts.length) return
-    let active = true
-    setCompensationSyncStatus('syncing')
-    setCompensationSyncError('')
-    syncNovaTeacherPayouts({ month, payouts, supabase })
-      .then(() => { if (active) setCompensationSyncStatus('synced') })
-      .catch(error => {
-        if (!active) return
-        setCompensationSyncStatus('error')
-        setCompensationSyncError(error?.message || 'Sincronizzazione non riuscita')
-      })
-    return () => { active = false }
-  }, [
-    isAdmin, month, payouts,
-    teachersQuery.isFetching, coursesQuery.isFetching, payoutPaymentsQuery.isFetching,
-    teachersQuery.error, coursesQuery.error, payoutPaymentsQuery.error,
-    tokenRulesQuery.isFetching, tokenRulesQuery.isSuccess,
-  ])
-
   async function syncLast12Months() {
-    if (!isAdmin || teachersQuery.error || coursesQuery.error ||
-        payoutPaymentsQuery.error || tokenRulesQuery.error || !tokenRulesQuery.isSuccess || teachersQuery.isFetching || coursesQuery.isFetching ||
-        payoutPaymentsQuery.isFetching || historySyncBusy) return
+    if (!isAdmin || updating) return
+    if (!window.confirm('Ricalcolare e pubblicare gli ultimi 12 mesi con le assegnazioni attuali? I riepiloghi precedenti saranno sostituiti.')) return
     setHistorySyncBusy(true)
     setHistorySyncState('Preparo lo storico compensi Nova…')
     try {
@@ -423,14 +400,7 @@ export default function InsegnantiPage() {
         const date = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() - i, 1)
         const targetMonth = date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0')
         setHistorySyncState('Sincronizzo ' + targetMonth + ' (' + (i + 1) + '/12)…')
-        const paymentRows = await fetchAllieviPaymentsMonth({
-          month: targetMonth, search: '', courseId: 'all', status: 'all',
-        })
-        const calculated = buildTeacherMonthlyPayouts({
-          teachers, courses, paymentRows, month: targetMonth, tokenRules,
-        })
-        if (!calculated.length) throw new Error('Nessun insegnante disponibile per ' + targetMonth)
-        await syncNovaTeacherPayouts({ month: targetMonth, payouts: calculated, supabase })
+        await recalculate.mutateAsync(targetMonth)
       }
       setHistorySyncState('Ultimi 12 mesi sincronizzati con l’app insegnanti.')
     } catch (error) {
@@ -439,19 +409,6 @@ export default function InsegnantiPage() {
       setHistorySyncBusy(false)
     }
   }
-
-  // Sync the historical Nova figures automatically once the teacher overview
-  // has loaded.  The manual button remains available for later corrections.
-  useEffect(() => {
-    if (historyAutoSyncStarted.current || !isAdmin ||
-        teachersQuery.isFetching || coursesQuery.isFetching || payoutPaymentsQuery.isFetching ||
-        teachersQuery.error || coursesQuery.error || payoutPaymentsQuery.error || !tokenRulesQuery.isSuccess ||
-        !teachers.length || !courses.length) return;
-    historyAutoSyncStarted.current = true;
-    void syncLast12Months();
-  }, [isAdmin, teachersQuery.isFetching, coursesQuery.isFetching, payoutPaymentsQuery.isFetching,
-      teachersQuery.error, coursesQuery.error, payoutPaymentsQuery.error,
-      tokenRulesQuery.isSuccess, teachers.length, courses.length]);
 
   function teacherCourses(row) {
     const key = norm(row?.full_name)
@@ -551,6 +508,7 @@ export default function InsegnantiPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['orchidea-teachers'] })
+      queryClient.invalidateQueries({ queryKey: ['nova-teacher-month'] })
       closeContract()
     },
   })
@@ -566,7 +524,7 @@ export default function InsegnantiPage() {
           <p className="dashboard-hero__text">Associa ogni corso a uno o più insegnanti, conserva l’anagrafica fiscale e genera il contratto Co.Co.Co. pronto da stampare.</p>
         </div>
         <div className="teacher-month-filter">
-          <label>Mese compensi<input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+          <label>Mese compensi<input type="month" value={month} disabled={historySyncBusy} onChange={(e) => { recalculate.reset(); setMonth(e.target.value) }} /></label>
           {isAdmin ? <button className="topbar__button topbar__button--primary" onClick={openCreate}>Nuovo insegnante</button> : null}
         </div>
       </div>
@@ -575,7 +533,7 @@ export default function InsegnantiPage() {
         <div className="page-card tesserati-stat-card"><span>Totale insegnanti</span><strong>{teachers.length}</strong></div>
         <div className="page-card tesserati-stat-card"><span>Attivi</span><strong>{teachers.filter((t) => t.active !== false).length}</strong></div>
         <div className="page-card tesserati-stat-card"><span>Assegnazioni corsi</span><strong>{totalAssignedLinks}</strong></div>
-        <div className="page-card tesserati-stat-card"><span>Compensi mese</span><strong>{payoutPaymentsQuery.isLoading || tokenRulesQuery.isLoading ? '…' : payoutPaymentsQuery.error || tokenRulesQuery.error ? '—' : money(totalPayouts)}</strong></div>
+        <div className="page-card tesserati-stat-card"><span>Compensi mese</span><strong>{amountLabel(payouts.length ? { total: totalPayouts } : null)}</strong></div>
       </div>
 
       <div className="page-card">
@@ -585,43 +543,27 @@ export default function InsegnantiPage() {
         {teachersQuery.isLoading ? <p>Caricamento insegnanti…</p> : null}
         {teachersQuery.error ? <p className="form-error">Errore: {teachersQuery.error.message}</p> : null}
         {coursesQuery.error ? <p className="form-error">Errore corsi: {coursesQuery.error.message}</p> : null}
-        {isAdmin && !payoutPaymentsQuery.error && (
-          <div className="page-card" role="status" style={{ marginBottom: 12, padding: '10px 16px' }}>
-            <strong>Compensi condivisi con Orchidea Allievi: </strong>
-            {compensationSyncStatus === 'synced' ? 'sincronizzati con Nova' :
-             compensationSyncStatus === 'syncing' ? 'sincronizzazione in corso…' :
-             compensationSyncStatus === 'error' ? 'sincronizzazione non riuscita' :
-             'in attesa dei dati del mese'}
-            {compensationSyncError ? <small style={{ display: 'block' }}>{compensationSyncError}</small> : null}
-            <button
-              type="button"
-              className="actionBtn"
-              style={{ marginTop: 6 }}
-              disabled={historySyncBusy || teachersQuery.isFetching || coursesQuery.isFetching || payoutPaymentsQuery.isFetching}
-              onClick={syncLast12Months}
-            >
-              {historySyncBusy ? 'Sincronizzazione storico…' : 'Sincronizza gli ultimi 12 mesi'}
+        <div className="page-card" role="status" style={{ marginBottom: 12, padding: '10px 16px' }}>
+          <strong>{updating ? 'Aggiornamento compensi…' : failure ? 'Compensi non verificati' :
+            syncTime ? 'Riepilogo condiviso con l’app · ' + syncTime : 'Nessun riepilogo pubblicato per il mese'}</strong>
+          {failure && <p className="form-error">{failure.message}</p>}
+          {published?.retained > 0 && <p>Quote già incassate riconosciute dopo la cessazione · {published.retained}</p>}
+          {published?.unmatched > 0 && <p className="teacher-payout-audit-warning">Posizioni con incassi senza corsi attivi, escluse dai compensi · {published.unmatched}</p>}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+            <button type="button" className="actionBtn" disabled={updating || !month}
+              onClick={() => { recalculate.reset(); if (isAdmin && !current) recalculate.mutate(month); else monthQuery.refetch() }}>
+              {isAdmin ? 'Ricalcola e sincronizza il mese' : 'Aggiorna'}
             </button>
-            {historySyncState ? <small style={{ display: 'block' }}>{historySyncState}</small> : null}
+            {isAdmin && <button type="button" className="actionBtn" disabled={updating}
+              onClick={syncLast12Months}>Sincronizza gli ultimi 12 mesi</button>}
           </div>
-        )}
-        {tokenRulesQuery.error ? (
-          <div className="form-error">
-            Regole gettoni non disponibili: {tokenRulesQuery.error.message}. La sincronizzazione compensi è sospesa per evitare importi errati.
-            <button type="button" className="actionBtn" onClick={() => tokenRulesQuery.refetch()}>Riprova</button>
-          </div>
-        ) : null}
-        {payoutPaymentsQuery.error ? (
-          <div className="form-error">
-            Non riesco a leggere i pagamenti del mese: {payoutPaymentsQuery.error.message}. I compensi non vengono mostrati come 0 € per evitare dati falsi.
-            <button type="button" className="actionBtn" onClick={() => payoutPaymentsQuery.refetch()}>Riprova</button>
-          </div>
-        ) : null}
+          {historySyncState && <small style={{ display: 'block' }}>{historySyncState}</small>}
+        </div>
 
         <div className="cardsGrid teacher-card-grid">
           {teachers.map((row) => {
             const assigned = teacherCourses(row)
-            const payout = payoutsByName.get(norm(row.full_name)) || { total: 0, rows: [], students_count: 0, courses_count: 0 }
+            const payout = byId.get(row.id)
             return (
               <article className="page-card teacher-profile-card" key={`${row._table}-${row.id}`}>
                 <div className="teacher-profile-head">
@@ -644,8 +586,8 @@ export default function InsegnantiPage() {
                   <Euro size={18} />
                   <div>
                     <span>Da pagare nel mese</span>
-                    <strong>{payoutPaymentsQuery.isLoading || tokenRulesQuery.isLoading ? 'Calcolo…' : payoutPaymentsQuery.error || tokenRulesQuery.error ? 'Non disponibile' : money(payout.total)}</strong>
-                    <small>{payoutPaymentsQuery.error ? 'Errore lettura pagamenti: premi Riprova in alto' : `${payout.students_count || 0} corsisti paganti · ${assigned.length || 0} corsi assegnati`}</small>
+                    <strong>{amountLabel(payout)}</strong>
+                    <small>{payout?.students_count != null ? payout.students_count + ' corsisti paganti · ' : ''}{assigned.length} corsi assegnati</small>
                   </div>
                 </div>
 
@@ -723,45 +665,27 @@ export default function InsegnantiPage() {
               <div className="teacher-panel teacher-payout-panel">
                 <div className="teacher-panel-title teacher-panel-title--compact"><Clock3 size={22} /><div><h3>Compensi mese</h3><p>Riepilogo mensile pulito, senza lista allievi, basato sui pagamenti effettivamente registrati.</p></div></div>
                 {(() => {
-                  const payout = payoutsByName.get(norm(selectedTeacher.full_name)) || { total: 0, rows: [] }
-                  const rows = payout.rows || []
-                  const studentsCount = new Set(rows.map((item) => item.student_name).filter(Boolean)).size
-                  const groupedByCourse = Object.values(rows.reduce((acc, item) => {
-                    const key = item.course_name || 'Corso non specificato'
-                    if (!acc[key]) {
-                      acc[key] = {
-                        course_name: key,
-                        total: 0,
-                        rows: 0,
-                        attributed: 0,
-                        percents: new Set(),
-                      }
-                    }
-                    acc[key].total += Number(item.teacher_quota || 0)
-                    acc[key].attributed += Number(item.student_quota || 0)
-                    acc[key].rows += 1
-                    if (item.percentuale_insegnante !== null && item.percentuale_insegnante !== undefined && item.percentuale_insegnante !== '') {
-                      acc[key].percents.add(String(item.percentuale_insegnante))
-                    }
-                    return acc
-                  }, {})).map((item) => ({
-                    ...item,
-                    percentLabel: item.percents.size ? `${Array.from(item.percents).join(' / ')}%` : 'percentuale generale',
+                  const payout = byId.get(selectedTeacher.id)
+                  const rows = payout?.breakdown || []
+                  const groupedByCourse = rows.map(item => ({
+                    course_name: item.corso_nome, level: item.corso_livello, total: item.compenso,
+                    attributed: item.incasso_attribuito,
+                    percentLabel: item.aliquota != null ? item.aliquota + '%' : item.metodo_compenso,
                   })).sort((a, b) => b.total - a.total)
                   return (
                     <div className="teacher-payout-detail">
                       <div className="teacher-payout-total-card">
                         <span>Totale del mese</span>
-                        <strong>{payoutPaymentsQuery.isLoading ? 'Calcolo…' : payoutPaymentsQuery.error ? 'Non disponibile' : money(payout.total)}</strong>
+                        <strong>{amountLabel(payout)}</strong>
                         <small>Calcolato sugli stessi pagamenti mostrati nella sezione Pagamenti, ripartiti sui corsi assegnati e senza includere la tessera corsista.</small>
                       </div>
 
-                      {!payoutPaymentsQuery.error && rows.length > 0 ? (
+                      {payout && rows.length > 0 ? (
                         <>
                           <div className="teacher-payout-stats">
                             <div className="teacher-payout-stat"><span>Incasso attribuito</span><strong>{money(payout.attributed_tuition || 0)}</strong></div>
                             <div className="teacher-payout-stat"><span>Corsi retribuiti</span><strong>{groupedByCourse.length}</strong></div>
-                            <div className="teacher-payout-stat"><span>Allievi coinvolti</span><strong>{studentsCount}</strong></div>
+                            <div className="teacher-payout-stat"><span>Allievi coinvolti</span><strong>{payout.students_count ?? '—'}</strong></div>
                           </div>
                           {Array.isArray(payout.warnings) && payout.warnings.length ? (
                             <div className="teacher-payout-audit-warning">
@@ -776,7 +700,7 @@ export default function InsegnantiPage() {
                             </div>
                             <div className="teacher-payout-breakdown__list">
                               {groupedByCourse.map((item) => (
-                                <div className="teacher-payout-breakdown__row" key={item.course_name}>
+                                <div className="teacher-payout-breakdown__row" key={item.course_name + '/' + item.level}>
                                   <div>
                                     <em>{item.course_name}</em>
                                     <small>Incasso attribuito {money(item.attributed)} · {item.percentLabel}</small>
@@ -789,7 +713,7 @@ export default function InsegnantiPage() {
                         </>
                       ) : null}
 
-                      {payoutPaymentsQuery.error ? <small>Impossibile calcolare i compensi finché i pagamenti non sono leggibili.</small> : rows.length === 0 ? <small>Nessun compenso da mostrare nel mese selezionato.</small> : null}
+                      {!payout ? <small>Riepilogo non disponibile.</small> : rows.length === 0 ? <small>Nessun compenso da mostrare nel mese selezionato.</small> : null}
                     </div>
                   )
                 })()}

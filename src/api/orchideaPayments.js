@@ -1,3 +1,4 @@
+import { paymentAllocation } from '../lib/paymentAllocation.js'
 import { paymentTable } from './secureOrchideaPayments'
 import dayjs from 'dayjs'
 import { orchideaSupabase } from './orchideaSupabase'
@@ -165,26 +166,6 @@ function safeCourses(value) {
   return []
 }
 
-function normalizePackageName(value) {
-  return String(value || '').trim().toLowerCase()
-}
-
-function packageForPayment(packages = [], { packageId = null, packageName = '' } = {}) {
-  const id = String(packageId || '').trim()
-  const name = normalizePackageName(packageName)
-  if (id) {
-    const byId = (packages || []).find((item) => String(item.id || '') === id)
-    if (byId) return byId
-  }
-  if (name) return (packages || []).find((item) => normalizePackageName(item.nome) === name) || null
-  return null
-}
-
-function packageCourseIds(packages = [], paymentMeta = {}) {
-  const item = packageForPayment(packages, paymentMeta)
-  return Array.isArray(item?.course_ids) ? [...new Set(item.course_ids.map(String).filter(Boolean))] : []
-}
-
 function normalizePaymentRow(row = {}) {
   const courses = safeCourses(row.corsi || row.courses || row.corsi_collegati)
   const total = Number(row.quota_mese ?? row.totale_mese ?? row.amount_due ?? 0)
@@ -319,29 +300,7 @@ function normalizeDirectRows({ enrollments = [], students = [], courses = [], pa
     const automaticPricing = resolveCoursePricing(row.corsi, packages, 'mensile')
     const monthlyListPrice = Number(automaticPricing?.prezzo ?? row.quota_mese ?? 0)
     const ledger = summarizeMonthlyTuitionPayments({ payments: relatedPayments, selectedMonth, totalDue: monthlyListPrice })
-    const metadataCourseIds = packageCourseIds(packages, {
-      packageId: ledger.packageId,
-      packageName: ledger.packageName,
-    })
-    // Le quote integrative hanno sempre il proprio corso: non devono
-    // redistribuire l'incasso di un trimestrale Bachata + Salsa su Lady Style.
-    const extraIds = new Set((ledger.supplementalBreakdown || []).map((item) => String(item.courseId)).filter(Boolean))
-    const primaryCount = Number(String(ledger.packageName || '').match(/\b(\d+)\s+corsi?\b/i)?.[1] || 0)
-    const bachataSalsa = /bachata\s*\+\s*salsa/i.test(String(ledger.packageName || ''))
-    const explicitPrimary = bachataSalsa
-      ? row.corsi.filter((course) => /\b(bachata|salsa)\b/i.test(String(course.nome || ''))).map((course) => String(course.id))
-      : []
-    const inferredPrimary = row.corsi.filter((course) => !extraIds.has(String(course.id))).map((course) => String(course.id))
-    const teacherAllocationCourseIds = metadataCourseIds.length
-      ? metadataCourseIds
-      : explicitPrimary.length >= 2 ? explicitPrimary
-        : primaryCount && primaryCount === inferredPrimary.length && extraIds.size
-          ? inferredPrimary
-          : []
-    const teacherTokenBreakdown = (ledger.tokenBreakdown || []).map((item) => ({
-      ...item,
-      course_ids: packageCourseIds(packages, { packageId: item.packageId, packageName: item.packageName }),
-    }))
+    const { teacherAllocationCourseIds, teacherTokenBreakdown } = paymentAllocation(row, ledger, packages)
 
     // Se il corsista ha scelto un pacchetto multi-mese, la card deve mostrare il
     // prezzo reale del pacchetto scelto (es. trimestrale 3 corsi = 245 €), non il

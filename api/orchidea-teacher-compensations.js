@@ -1,6 +1,6 @@
+import { calculateTeacherMonth } from '../src/lib/teacherMonth.js'
 import { createClient } from '@supabase/supabase-js'
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/
 
 function createAdmin(url, key) {
@@ -11,7 +11,7 @@ function fail(message, status = 400) {
   return Object.assign(new Error(message), { status })
 }
 
-async function requireNovaAdmin(req) {
+async function requireNovaOperator(req) {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY
   if (!url || !key) throw fail('Configurazione server Nova mancante.', 503)
@@ -26,12 +26,14 @@ async function requireNovaAdmin(req) {
   let lookup = await nova.from('users').select('role,is_active').eq('id', data.user.id).maybeSingle()
   if (lookup.error) throw fail('Impossibile verificare i permessi Nova.', 503)
   if (!lookup.data && data.user.email) {
-    lookup = await nova.from('users').select('role,is_active').ilike('email', data.user.email).maybeSingle()
+    lookup = await nova.from('users').select('role,is_active').eq('email', data.user.email).maybeSingle()
     if (lookup.error) throw fail('Impossibile verificare i permessi Nova.', 503)
   }
-  if (String(lookup.data?.role || '').toLowerCase() !== 'admin' || lookup.data?.is_active === false) {
-    throw fail('Solo un amministratore Nova può sincronizzare i compensi.', 403)
+  const role = String(lookup.data?.role || '').toLowerCase()
+  if (!['admin', 'user'].includes(role) || lookup.data?.is_active === false) {
+    throw fail('Accesso non autorizzato.', 403)
   }
+  return { nova, role }
 }
 
 function orchideaAdmin() {
@@ -43,73 +45,90 @@ function orchideaAdmin() {
   return createAdmin(url, key)
 }
 
-function normalizeItem(item, month) {
-  const teacherId = String(item.teacher_id || '')
-  if (!UUID.test(teacherId)) throw fail('ID insegnante non valido.')
-  const total = Number(item.total)
-  if (!Number.isFinite(total) || total < 0 || total > 10000000) throw fail('Compenso non valido.')
-  const breakdown = item.breakdown
-  if (!Array.isArray(breakdown) || breakdown.length > 300) throw fail('Dettaglio corsi non valido.')
-
-  let sum = 0
-  const cleanRows = breakdown.map(row => {
-    const amount = Number(row.compenso)
-    if (!Number.isFinite(amount) || amount < 0 || amount > 10000000) {
-      throw fail('Importo di un corso non valido.')
-    }
-    sum += amount
-    return {
-      corso_nome: String(row.corso_nome || '').slice(0, 160),
-      corso_livello: String(row.corso_livello || '').slice(0, 100),
-      compenso: Math.round(amount * 100) / 100,
-      aliquota: row.aliquota === null || row.aliquota === undefined ? null : Number(row.aliquota),
-      metodo_compenso: String(row.metodo_compenso || '').slice(0, 80),
-      corsisti_paganti: Number.isInteger(row.corsisti_paganti) ? Math.max(0, row.corsisti_paganti) : null,
-      incasso_attribuito: Math.round(Math.max(0, Number(row.incasso_attribuito) || 0) * 100) / 100,
-    }
-  })
-  const rounded = Math.round(total * 100) / 100
-  if (Math.abs(Math.round(sum * 100) / 100 - rounded) > 0.01) {
-    throw fail('Totale e dettaglio Nova non corrispondono.')
+async function all(query) {
+  const rows = []
+  for (;;) {
+    const { data, error, count } = await query().range(rows.length, rows.length + 499)
+    if (error) throw error
+    if (!Array.isArray(data) || count == null) throw fail('Lettura incompleta.', 503)
+    rows.push(...data)
+    if (rows.length === count) return rows
+    if (!data.length || rows.length > count) throw fail('Dati cambiati durante la lettura.', 409)
   }
-  return { teacher_id: teacherId, mese: month, totale: rounded, breakdown: cleanRows, synced_at: new Date().toISOString() }
+}
+
+async function compute(nova, db, month) {
+  const start = month + '-01'
+  const end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10)
+  const read = (client, table, columns, configure = q => q, key = 'id') =>
+    all(() => configure(client.from(table).select(columns, { count: 'exact' })).order(key))
+  const [teachers, courses, links, enrollments, history, payments, catalog, tokenRules, allocations] = await Promise.all([
+    read(db, 'insegnanti', 'id,pagamento_tipo,percentuale_compenso,percentuale_default,compenso_fisso_mensile,compenso_default_mensile,compenso_orario'),
+    read(db, 'corsi', 'id,nome,livello,disciplina,prezzo_mensile,giorno_settimana,ora_inizio,ora_fine'),
+    read(db, 'insegnanti_corsi', 'id,insegnante_id,corso_id,attivo,percentuale_compenso'),
+    read(db, 'iscrizioni_corsi', 'id,stato,tesseramento_id,corso_id,tariffa_mensile,quota_allievo_mensile,data_iscrizione,data_inizio,data_fine,rinnovo_attivo,created_at', q => q.order('created_at')),
+    read(db, 'nova_package_pricing_history', 'id,enrollment_id,effective_from,quota_allievo_mensile', q => q.lte('effective_from', end)),
+    read(db, 'pagamenti', 'id,tesseramento_id,corso_id,periodo,mese,scadenza,descrizione,importo,tipo,stato,nova_package_name,nova_package_type,nova_package_id,nova_coverage_complete,updated_at,created_at',
+      q => q.or('periodo.eq.' + month + ',and(mese.gte.' + start + ',mese.lte.' + end + '),and(scadenza.gte.' + start + ',scadenza.lte.' + end + ')')),
+    read(nova, 'lookup_options', 'id,label,value,sort_order,is_active', q => q.eq('section_key','pagamenti').eq('list_key','pacchetti_corsi').eq('is_active',true).order('sort_order').order('label')),
+    read(nova, 'teacher_token_compensation_rules', 'course_id,include_tokens,effective_from', q => q, 'course_id'),
+    read(db, 'nova_teacher_paid_courses', 'payment_id,corso_id,mese', q => q.eq('mese',month).order('payment_id'), 'corso_id'),
+  ])
+  if (!teachers.length || !courses.length || !links.length || !catalog.length || !enrollments.length) {
+    throw fail('Dati incompleti. Nessun compenso modificato.', 409)
+  }
+  return calculateTeacherMonth({ month, teachers, courses, links, enrollments, history, payments, catalog, tokenRules, allocations })
+}
+
+const fields = 'teacher_id,mese,totale,breakdown,synced_at'
+function verified(row) {
+  const detail = row.breakdown
+  if (!Array.isArray(detail) || !Number.isFinite(Number(row.totale)) || row.totale == null ||
+      detail.some(d => d.compenso == null || !Number.isFinite(Number(d.compenso)) || d.compenso < 0) ||
+      detail.reduce((n, d) => n + Math.round(100 * d.compenso), 0) !== Math.round(100 * row.totale)) {
+    throw fail('Il dettaglio dei corsi non coincide con il totale.', 409)
+  }
+  return row
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store')
   if (req.method !== 'POST') return res.status(405).json({ error: 'Metodo non consentito' })
-  res.setHeader('Cache-Control', 'no-store')
-
   try {
-    await requireNovaAdmin(req)
+    const { nova, role } = await requireNovaOperator(req)
     const month = String(req.body?.month || '')
     if (!MONTH.test(month)) throw fail('Mese non valido.')
-    const items = req.body?.payouts
-    if (!Array.isArray(items) || !items.length || items.length > 100) {
-      throw fail('Elenco insegnanti non valido.')
+    if (req.body?.payouts || !['read','sync'].includes(req.body?.action)) {
+      throw fail('Ricarica Nova per aggiornare i compensi.', 409)
     }
-    const rows = items.map(item => normalizeItem(item, month))
-    if (new Set(rows.map(row => row.teacher_id)).size !== rows.length) throw fail('Insegnante duplicato.')
-
-    const orchidea = orchideaAdmin()
-    const { data: teacherRows, error: teacherError } = await orchidea
-      .from('insegnanti')
-      .select('id')
-      .in('id', rows.map(row => row.teacher_id))
-    if (teacherError) throw teacherError
-    if ((teacherRows || []).length !== rows.length) {
-      throw fail('Almeno un insegnante Nova non è collegato al database Orchidea.', 409)
+    const db = orchideaAdmin()
+    let rows, result
+    if (req.body.action === 'sync') {
+      if (role !== 'admin') throw fail('Sincronizzazione riservata agli amministratori.', 403)
+      result = await compute(nova, db, month)
+      const now = new Date().toISOString()
+      const payload = result.summaries.map(item => verified({
+        teacher_id: item.teacher_id, mese: month, totale: item.total, breakdown: item.breakdown, synced_at: now,
+      }))
+      const { data, error } = await db.from('nova_teacher_payout_snapshots')
+        .upsert(payload, { onConflict: 'teacher_id,mese' }).select(fields)
+      if (error) throw error
+      if (data?.length !== payload.length) throw fail('Sincronizzazione incompleta.', 409)
+      rows = data
+    } else {
+      rows = await all(() => db.from('nova_teacher_payout_snapshots')
+        .select(fields, { count: 'exact' }).eq('mese', month).order('teacher_id'))
     }
-    const { error } = await orchidea
-      .from('nova_teacher_payout_snapshots')
-      .upsert(rows, { onConflict: 'teacher_id,mese' })
-    if (error) throw error
-
-    return res.status(200).json({ ok: true, synced: rows.length, month })
-  } catch (error) {
-    console.error('nova-teacher-compensation-sync', error)
-    const status = error?.status || 500
-    return res.status(status).json({
-      error: status < 500 ? error.message : 'Non riesco a sincronizzare i compensi. Verifica i permessi e riprova.',
+    const payouts = rows.map(verified).map(row => {
+      const info = result?.summaries.find(p => p.teacher_id === row.teacher_id)
+      return { ...info, teacher_id: row.teacher_id, total: Number(row.totale),
+        breakdown: row.breakdown, synced_at: row.synced_at,
+        attributed_tuition: info?.attributed_tuition ?? row.breakdown.reduce((sum,c) => sum + Number(c.incasso_attribuito || 0), 0) }
     })
+    return res.status(200).json({ ok: true, month, payouts, unmatched: result?.unmatched, retained: result?.retained })
+  } catch (error) {
+    console.error('nova-teacher-compensation-sync', error.code || error.status)
+    const status = error.status || 500
+    return res.status(status).json({ error: status < 500 ? error.message : 'Lettura compensi non riuscita. Riprova.' })
   }
 }

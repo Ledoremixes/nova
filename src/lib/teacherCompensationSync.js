@@ -65,21 +65,17 @@ export function buildNovaTeacherPayoutSync(payouts = []) {
   })
 }
 
-export async function syncNovaTeacherPayouts({ month, payouts, supabase }) {
-  const { data: { session }, error } = await supabase.auth.getSession()
-  if (error || !session?.access_token) throw new Error('Sessione Nova non disponibile.')
+export async function loadTeacherMonth({ supabase, month, sync = false }) {
+  const { data, error } = await supabase.auth.getSession()
+  if (error || !data?.session?.access_token) throw new Error('Sessione Nova non disponibile.')
   const response = await fetch('/api/orchidea-teacher-compensations', {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + session.access_token,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ month, payouts: buildNovaTeacherPayoutSync(payouts) }),
+    method: 'POST', cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + data.session.access_token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ month, action: sync ? 'sync' : 'read' }),
   })
-  let body
-  try { body = await response.json() } catch { body = {} }
-  if (!response.ok || body?.ok !== true) {
-    throw new Error(body?.error || 'Sincronizzazione compensi Nova non riuscita.')
+  const body = await response.json().catch(() => null)
+  if (!response.ok || !body?.ok || body.month !== month || !Array.isArray(body.payouts)) {
+    throw new Error(body?.error || 'Riepilogo non disponibile.')
   }
   return body
 }
