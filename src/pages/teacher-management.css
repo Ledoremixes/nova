@@ -49,3 +49,22 @@
   .teacher-allocation-actions { justify-content: stretch; }
   .teacher-allocation-actions .actionBtn { flex: 1; }
 }
+
+/* Azioni delle schede: griglia stabile, etichette sempre leggibili. */
+.teacher-card-actions { grid-template-columns: minmax(0,1fr) minmax(0,1fr) !important; gap: 9px !important; }
+.teacher-card-actions .actionBtn { display: inline-flex; align-items: center; gap: 7px; width: 100%; min-width: 0; min-height: 44px; white-space: nowrap; }
+.teacher-card-actions .actionBtn--primary { grid-column: auto; }
+.teacher-card-actions .actionBtn--danger { justify-content: center; }
+.teacher-card-actions .actionBtn:hover,.teacher-unmatched .actionBtn:hover { filter: brightness(.97); transform: translateY(-1px); }
+.teacher-quote-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.teacher-unmatched .teacher-quote-actions .actionBtn { display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.teacher-unmatched .actionBtn--quiet { color: #665c74; border: 1px solid #e8e2ee; background: #fff; }
+.teacher-unmatched--excluded { border-color: #dcebe3; background: #f7fcf9; }
+.teacher-unmatched--excluded article { border-color: #e0eee6; }
+.teacher-unmatched .actionBtn--restore { color: #176849; border: 1px solid #cfe5d9; background: #f5fbf7; }
+@media (max-width: 620px) {
+  .teacher-card-actions { grid-template-columns: minmax(0,1fr) minmax(0,1fr) !important; }
+  .teacher-card-actions .actionBtn { font-size: 12px; padding-inline: 8px !important; }
+  .teacher-quote-actions { justify-content: stretch; }
+  .teacher-quote-actions .actionBtn { flex: 1 1 150px; }
+}

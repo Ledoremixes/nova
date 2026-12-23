@@ -92,3 +92,20 @@ export async function allocatePaidTeacherCourses({ supabase, month, paymentId, c
   if (!response.ok || !body?.ok || body.month !== month) throw new Error(body?.error || 'Attribuzione non riuscita.')
   return body
 }
+
+
+export async function managePaidTeacherQuote({ supabase, month, paymentId, action }) {
+  if (!['exclude', 'restore'].includes(action)) throw new Error('Azione non valida.')
+  const { data, error } = await supabase.auth.getSession()
+  if (error || !data?.session?.access_token) throw new Error('Sessione Nova non disponibile.')
+  const response = await fetch('/api/orchidea-teacher-compensations', {
+    method: 'POST', cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + data.session.access_token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ month, action, paymentId }),
+  })
+  const body = await response.json().catch(() => null)
+  if (!response.ok || !body?.ok || body.month !== month || !Array.isArray(body.payouts)) {
+    throw new Error(body?.error || 'Modifica della quota non riuscita.')
+  }
+  return body
+}

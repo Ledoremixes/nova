@@ -33,7 +33,7 @@ import {
 } from '../api/orchideaEntities'
 import { generateTeacherContractPdf } from '../utils/teacherContractPdf'
 import SignedContractsPanel from '../components/staff/SignedContractsPanel'
-import { allocatePaidTeacherCourses, loadTeacherMonth } from '../lib/teacherCompensationSync'
+import { allocatePaidTeacherCourses, loadTeacherMonth, managePaidTeacherQuote } from '../lib/teacherCompensationSync'
 import './teacher-management.css'
 import { supabase } from '../api/supabase'
 
@@ -322,11 +322,15 @@ export default function InsegnantiPage() {
     mutationFn: ({ paymentId, courseIds }) => allocatePaidTeacherCourses({ supabase, month, paymentId, courseIds }),
     onSuccess: data => { queryClient.setQueryData(['nova-teacher-month', data.month, true], data); setAllocatingPayment(null); setAllocationSelection([]) },
   })
+  const quoteMutation = useMutation({
+    mutationFn: ({ paymentId, action }) => managePaidTeacherQuote({ supabase, month, paymentId, action }),
+    onSuccess: data => queryClient.setQueryData(['nova-teacher-month', data.month, true], data),
+  })
   const recalculate = useMutation({
     mutationFn: target => loadTeacherMonth({ supabase, month: target, sync: true }),
     onSuccess: data => queryClient.setQueryData(['nova-teacher-month', data.month, true], data),
   })
-  const updating = monthQuery.isFetching || recalculate.isPending || allocate.isPending || historySyncBusy
+  const updating = monthQuery.isFetching || recalculate.isPending || allocate.isPending || quoteMutation.isPending || historySyncBusy
   const failure = monthQuery.error || (recalculate.variables === month && recalculate.error)
   const published = !failure && monthQuery.data?.month === month ? monthQuery.data : null
   const payouts = published?.payouts || []
@@ -555,7 +559,8 @@ export default function InsegnantiPage() {
             syncTime ? 'Riepilogo condiviso con l’app · ' + syncTime : 'Nessun riepilogo pubblicato per il mese'}</strong>
           {failure && <p className="form-error">{failure.message}</p>}
           {published?.retained > 0 && <p>Quote già incassate riconosciute dopo la cessazione · {published.retained}</p>}
-          {published?.pending?.length > 0 && <div className="teacher-unmatched"><div><strong>Quote pagate da attribuire · {published.pending.length}</strong><span>Seleziona i corsi della quota per calcolare i compensi degli insegnanti.</span></div>{published.pending.map(item => <article key={item.payment_id}><div><strong>{item.nome} {item.cognome}</strong><span>{item.pacchetto} · {money(item.importo)} · {item.corsi_richiesti} {item.corsi_richiesti === 1 ? 'corso' : 'corsi'}</span></div><button type="button" className="actionBtn actionBtn--primary" onClick={() => { setAllocatingPayment(item); setAllocationSelection([]); allocate.reset() }}>Attribuisci corsi</button></article>)}</div>}
+          {published?.pending?.length > 0 && <div className="teacher-unmatched"><div><strong>Quote pagate da attribuire · {published.pending.length}</strong><span>Attribuisci i corsi per calcolare i compensi. Se la quota non deve essere conteggiata, puoi escluderla qui; resta nello storico pagamenti.</span></div>{quoteMutation.error && <p className="form-error" role="alert">{quoteMutation.error.message}</p>}{published.pending.map(item => <article key={item.payment_id}><div><strong>{item.nome} {item.cognome}</strong><span>{item.pacchetto} · {money(item.importo)} · {item.corsi_richiesti} {item.corsi_richiesti === 1 ? 'corso' : 'corsi'}</span></div>{isAdmin && <div className="teacher-quote-actions"><button type="button" className="actionBtn actionBtn--primary" disabled={quoteMutation.isPending} onClick={() => { setAllocatingPayment(item); setAllocationSelection([]); allocate.reset() }}>Attribuisci corsi</button><button type="button" className="actionBtn actionBtn--quiet" disabled={quoteMutation.isPending} onClick={() => quoteMutation.mutate({paymentId:item.payment_id,action:'exclude'})}>Rimuovi dalla lista</button></div>}</article>)}</div>}
+          {published?.excluded?.length > 0 && <div className="teacher-unmatched teacher-unmatched--excluded"><div><strong>Quote escluse dai compensi · {published.excluded.length}</strong><span>Queste quote sono ancora registrate nei pagamenti. Puoi reinserirle nell’elenco per attribuirle ai corsi.</span></div>{quoteMutation.error && <p className="form-error" role="alert">{quoteMutation.error.message}</p>}{published.excluded.map(item => <article key={item.payment_id}><div><strong>{item.nome} {item.cognome}</strong><span>{item.pacchetto} · {money(item.importo)}</span></div>{isAdmin && <button type="button" className="actionBtn actionBtn--restore" disabled={quoteMutation.isPending} onClick={() => quoteMutation.mutate({paymentId:item.payment_id,action:'restore'})}>Ripristina quota</button>}</article>)}</div>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
             <button type="button" className="actionBtn" disabled={updating || !month}
               onClick={() => { recalculate.reset(); if (isAdmin && !current) recalculate.mutate(month); else monthQuery.refetch() }}>

@@ -62,7 +62,7 @@ async function compute(nova, db, month) {
   const end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10)
   const read = (client, table, columns, configure = q => q, key = 'id') =>
     all(() => configure(client.from(table).select(columns, { count: 'exact' })).order(key))
-  const [teachers, courses, links, enrollments, history, payments, catalog, tokenRules, allocations, people] = await Promise.all([
+  const [teachers, courses, links, enrollments, history, payments, catalog, tokenRules, allocations, people, exclusions] = await Promise.all([
     read(db, 'insegnanti', 'id,nome,cognome,full_name,pagamento_tipo,percentuale_compenso,percentuale_default,compenso_fisso_mensile,compenso_default_mensile,compenso_orario'),
     read(db, 'corsi', 'id,nome,livello,disciplina,prezzo_mensile,giorno_settimana,ora_inizio,ora_fine'),
     read(db, 'insegnanti_corsi', 'id,insegnante_id,corso_id,attivo,percentuale_compenso'),
@@ -74,18 +74,26 @@ async function compute(nova, db, month) {
     read(nova, 'teacher_token_compensation_rules', 'course_id,include_tokens,effective_from', q => q, 'course_id'),
     read(db, 'nova_teacher_paid_courses', 'payment_id,corso_id,mese', q => q.eq('mese',month).order('payment_id'), 'corso_id'),
     read(db, 'tesseramenti', 'id,nome,cognome'),
+    read(db, 'nova_teacher_paid_course_exclusions', 'payment_id,mese,excluded_at', q => q.eq('mese',month).order('payment_id'), 'payment_id'),
   ])
   if (!teachers.length || !courses.length || !links.length || !catalog.length || !enrollments.length) {
     throw fail('Dati incompleti. Nessun compenso modificato.', 409)
   }
-  const result = calculateTeacherMonth({ month, teachers, courses, links, enrollments, history, payments, catalog, tokenRules, allocations })
+  const result = calculateTeacherMonth({ month, teachers, courses, links, enrollments, history, payments, catalog, tokenRules, allocations, exclusions })
   const peopleById = new Map(people.map(person => [person.id, person]))
-  result.pending = result.pending.map(item => ({ ...item, nome: peopleById.get(item.tesseramento_id)?.nome || 'Corsista', cognome: peopleById.get(item.tesseramento_id)?.cognome || '',
-    options: courses.map(course => ({ id: course.id, nome: course.nome, livello: course.livello || '', insegnanti: (links.filter(link => link.corso_id === course.id && link.attivo !== false).map(link => teachers.find(teacher => teacher.id === link.insegnante_id)?.full_name || teachers.find(teacher => teacher.id === link.insegnante_id)?.nome).filter(Boolean)) })) }))
+  const addCourseOptions = item => ({ ...item, nome: peopleById.get(item.tesseramento_id)?.nome || 'Corsista', cognome: peopleById.get(item.tesseramento_id)?.cognome || '',
+    options: courses.map(course => ({ id: course.id, nome: course.nome, livello: course.livello || '', insegnanti: links.filter(link => link.corso_id === course.id && link.attivo !== false).map(link => teachers.find(teacher => teacher.id === link.insegnante_id)?.full_name || teachers.find(teacher => teacher.id === link.insegnante_id)?.nome).filter(Boolean) }))
+  })
+  result.pending = result.pending.map(addCourseOptions)
+  result.excluded = result.excluded.map(addCourseOptions)
   return result
 }
 
 const fields = 'teacher_id,mese,totale,breakdown,synced_at'
+function paymentMatchesMonth(payment, month) {
+  return payment.periodo === month || String(payment.mese || '').slice(0, 7) === month || String(payment.scadenza || '').slice(0, 7) === month
+}
+
 function verified(row) {
   const detail = row.breakdown
   if (!Array.isArray(detail) || !Number.isFinite(Number(row.totale)) || row.totale == null ||
@@ -103,7 +111,7 @@ export default async function handler(req, res) {
     const { nova, role } = await requireNovaOperator(req)
     const month = String(req.body?.month || '')
     if (!MONTH.test(month)) throw fail('Mese non valido.')
-    if (req.body?.payouts || !['read','sync','allocate'].includes(req.body?.action)) {
+    if (req.body?.payouts || !['read','sync','allocate','exclude','restore'].includes(req.body?.action)) {
       throw fail('Ricarica Nova per aggiornare i compensi.', 409)
     }
     const db = orchideaAdmin()
@@ -113,8 +121,8 @@ export default async function handler(req, res) {
       const paymentId = String(req.body.paymentId || '')
       const courseIds = [...new Set((Array.isArray(req.body.courseIds) ? req.body.courseIds : []).map(String))]
       if (!/^[0-9a-f-]{36}$/i.test(paymentId) || !courseIds.length || courseIds.length > 12) throw fail('Seleziona i corsi della quota.', 400)
-      const { data: payment, error: paymentError } = await db.from('pagamenti').select('id,periodo,stato,importo,tesseramento_id,nova_package_name').eq('id', paymentId).maybeSingle()
-      if (paymentError || !payment || payment.periodo !== month || payment.stato !== 'pagato' || Number(payment.importo) <= 0) throw fail('Pagamento non disponibile o non saldato.', 409)
+      const { data: payment, error: paymentError } = await db.from('pagamenti').select('id,periodo,mese,scadenza,stato,importo,tesseramento_id,nova_package_name').eq('id', paymentId).maybeSingle()
+      if (paymentError || !payment || !paymentMatchesMonth(payment, month) || payment.stato !== 'pagato' || Number(payment.importo) <= 0) throw fail('Pagamento non disponibile o non saldato.', 409)
       const { data: enrollments, error: activeError } = await db.from('iscrizioni_corsi').select('id,stato,data_inizio,data_iscrizione,created_at,data_fine,scadenza,rinnovo_attivo').eq('tesseramento_id', payment.tesseramento_id)
       if (activeError) throw activeError
       const start = month + '-01', end = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10)
@@ -133,7 +141,24 @@ export default async function handler(req, res) {
       const { error: saveError } = await db.from('nova_teacher_paid_courses').upsert(assignments, { onConflict: 'payment_id,corso_id' })
       if (saveError) throw saveError
     }
-    if (['sync','allocate'].includes(req.body.action)) {
+    if (['exclude','restore'].includes(req.body.action)) {
+      if (role !== 'admin') throw fail('Solo gli amministratori possono modificare le quote.', 403)
+      const paymentId = String(req.body.paymentId || '')
+      if (!/^[0-9a-f-]{36}$/i.test(paymentId)) throw fail('Pagamento non valido.', 400)
+      const { data: payment, error: paymentError } = await db.from('pagamenti').select('id,periodo,mese,scadenza,stato,importo').eq('id', paymentId).maybeSingle()
+      if (paymentError || !payment || !paymentMatchesMonth(payment, month) || payment.stato !== 'pagato' || Number(payment.importo) <= 0) throw fail('Pagamento non disponibile o non saldato.', 409)
+      if (req.body.action === 'exclude') {
+        const { data: allocation, error: allocationError } = await db.from('nova_teacher_paid_courses').select('payment_id').eq('payment_id', paymentId).eq('mese', month).limit(1)
+        if (allocationError) throw allocationError
+        if (allocation?.length) throw fail('La quota è già attribuita. Rimuovi prima l’attribuzione.', 409)
+        const { error } = await db.from('nova_teacher_paid_course_exclusions').upsert({payment_id: paymentId, mese: month}, {onConflict: 'payment_id,mese'})
+        if (error) throw error
+      } else {
+        const { error } = await db.from('nova_teacher_paid_course_exclusions').delete().eq('payment_id', paymentId).eq('mese', month)
+        if (error) throw error
+      }
+    }
+    if (['sync','allocate','exclude','restore'].includes(req.body.action)) {
       if (role !== 'admin') throw fail('Sincronizzazione riservata agli amministratori.', 403)
       result = await compute(nova, db, month)
       const now = new Date().toISOString()
@@ -155,7 +180,7 @@ export default async function handler(req, res) {
         breakdown: row.breakdown, synced_at: row.synced_at,
         attributed_tuition: info?.attributed_tuition ?? row.breakdown.reduce((sum,c) => sum + Number(c.incasso_attribuito || 0), 0) }
     })
-    return res.status(200).json({ ok: true, month, payouts, unmatched: result?.unmatched, retained: result?.retained, pending: role === 'admin' ? (result?.pending || []) : undefined })
+    return res.status(200).json({ ok: true, month, payouts, unmatched: result?.unmatched, retained: result?.retained, pending: role === 'admin' ? (result?.pending || []) : undefined, excluded: role === 'admin' ? (result?.excluded || []) : undefined })
   } catch (error) {
     console.error('nova-teacher-compensation-sync', error.code || error.status)
     const status = error.status || 500

@@ -18,7 +18,7 @@ function group(rows, field) {
 // Un calcolo per mese, su tutti gli insegnanti. Le ricerche della UI non
 // cambiano il gruppo di persone pubblicato. Nessun dato allievo nella risposta.
 export function calculateTeacherMonth({ month, teachers, courses, links, payments,
-  enrollments, history, catalog, tokenRules, allocations }) {
+  enrollments, history, catalog, tokenRules, allocations, exclusions = [] }) {
   const packages = catalog.map(normalizePackage)
   const byCourse = group(links.filter(l => l.attivo !== false), 'corso_id')
   const assigned = courses.map(c => ({
@@ -29,6 +29,8 @@ export function calculateTeacherMonth({ month, teachers, courses, links, payment
   const courseMap = new Map(assigned.map(c => [c.id, c]))
   const active = group(enrollments.filter(e => enrollmentIsActiveForMonth(e, month)), 'tesseramento_id')
   const approved = group(allocations.filter(a => a.mese === month), 'payment_id')
+  const excluded = new Set(exclusions.filter(a => a.mese === month).map(a => a.payment_id))
+  const excludedRows = []
   const paymentRows = []
   let unmatched = 0
   let retained = 0
@@ -65,11 +67,13 @@ export function calculateTeacherMonth({ month, teachers, courses, links, payment
     }
     if (!list.length) {
       if (monthly > 0 && ledger.authoritative) {
-        pending.push({ payment_id: ledger.authoritative.id, tesseramento_id: student, mese: month,
+        const item = { payment_id: ledger.authoritative.id, tesseramento_id: student, mese: month,
           importo: Math.round(monthly * 100) / 100, pacchetto: ledger.packageName || 'Quota pagata',
-          corsi_richiesti: Number(String(ledger.packageName || '').match(/\b(\d+)\s+corsi?\b/i)?.[1] || 1) })
+          corsi_richiesti: Number(String(ledger.packageName || '').match(/\b(\d+)\s+corsi?\b/i)?.[1] || 1) }
+        if (excluded.has(ledger.authoritative.id)) excludedRows.push(item)
+        else pending.push(item)
       }
-      if (monthly > 0 || ledger.tokenPaid > 0 || ledger.supplementalPaid > 0) unmatched++
+      if ((monthly > 0 || ledger.tokenPaid > 0 || ledger.supplementalPaid > 0) && !excluded.has(ledger.authoritative?.id)) unmatched++
       continue
     }
     paymentRows.push({ tesseramento_id: student, nomeCompleto: student, pagamento_id: ledger.authoritative?.id,
@@ -82,5 +86,5 @@ export function calculateTeacherMonth({ month, teachers, courses, links, payment
     ...summary, students_count: payouts[i].students_count, attributed_tuition: payouts[i].attributed_tuition,
     warnings: payouts[i].warnings,
   }))
-  return { summaries, unmatched, retained, pending }
+  return { summaries, unmatched, retained, pending, excluded: excludedRows }
 }
