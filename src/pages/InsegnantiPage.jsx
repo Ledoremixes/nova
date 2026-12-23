@@ -33,7 +33,8 @@ import {
 } from '../api/orchideaEntities'
 import { generateTeacherContractPdf } from '../utils/teacherContractPdf'
 import SignedContractsPanel from '../components/staff/SignedContractsPanel'
-import { loadTeacherMonth } from '../lib/teacherCompensationSync'
+import { allocatePaidTeacherCourses, loadTeacherMonth } from '../lib/teacherCompensationSync'
+import './teacher-management.css'
 import { supabase } from '../api/supabase'
 
 const CONTRACT_DEFAULTS_KEY = 'nova.teacherContractDefaults.v2'
@@ -291,6 +292,8 @@ export default function InsegnantiPage() {
   const [form, setForm] = useState(emptyForm)
   const [contractTeacher, setContractTeacher] = useState(null)
   const [contractForm, setContractForm] = useState(null)
+  const [allocatingPayment, setAllocatingPayment] = useState(null)
+  const [allocationSelection, setAllocationSelection] = useState([])
 
   const teachersQuery = useQuery({
     queryKey: ['orchidea-teachers', search],
@@ -315,11 +318,15 @@ export default function InsegnantiPage() {
     refetchInterval: current ? 60000 : false,
     retry: 1,
   })
+  const allocate = useMutation({
+    mutationFn: ({ paymentId, courseIds }) => allocatePaidTeacherCourses({ supabase, month, paymentId, courseIds }),
+    onSuccess: data => { queryClient.setQueryData(['nova-teacher-month', data.month, true], data); setAllocatingPayment(null); setAllocationSelection([]) },
+  })
   const recalculate = useMutation({
     mutationFn: target => loadTeacherMonth({ supabase, month: target, sync: true }),
     onSuccess: data => queryClient.setQueryData(['nova-teacher-month', data.month, true], data),
   })
-  const updating = monthQuery.isFetching || recalculate.isPending || historySyncBusy
+  const updating = monthQuery.isFetching || recalculate.isPending || allocate.isPending || historySyncBusy
   const failure = monthQuery.error || (recalculate.variables === month && recalculate.error)
   const published = !failure && monthQuery.data?.month === month ? monthQuery.data : null
   const payouts = published?.payouts || []
@@ -538,7 +545,7 @@ export default function InsegnantiPage() {
 
       <div className="page-card">
         <div className="toolbar">
-          <div className="searchWrapper"><Search size={18} /><input className="searchInput" placeholder="Cerca per nome, email o corso…" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+          <div className="teacher-page-search"><Search size={18} /><input className="searchInput" placeholder="Cerca per nome, email o corso…" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
         </div>
         {teachersQuery.isLoading ? <p>Caricamento insegnanti…</p> : null}
         {teachersQuery.error ? <p className="form-error">Errore: {teachersQuery.error.message}</p> : null}
@@ -548,7 +555,7 @@ export default function InsegnantiPage() {
             syncTime ? 'Riepilogo condiviso con l’app · ' + syncTime : 'Nessun riepilogo pubblicato per il mese'}</strong>
           {failure && <p className="form-error">{failure.message}</p>}
           {published?.retained > 0 && <p>Quote già incassate riconosciute dopo la cessazione · {published.retained}</p>}
-          {published?.unmatched > 0 && <p className="teacher-payout-audit-warning">Posizioni con incassi senza corsi attivi, escluse dai compensi · {published.unmatched}</p>}
+          {published?.pending?.length > 0 && <div className="teacher-unmatched"><div><strong>Quote pagate da attribuire · {published.pending.length}</strong><span>Seleziona i corsi della quota per calcolare i compensi degli insegnanti.</span></div>{published.pending.map(item => <article key={item.payment_id}><div><strong>{item.nome} {item.cognome}</strong><span>{item.pacchetto} · {money(item.importo)} · {item.corsi_richiesti} {item.corsi_richiesti === 1 ? 'corso' : 'corsi'}</span></div><button type="button" className="actionBtn actionBtn--primary" onClick={() => { setAllocatingPayment(item); setAllocationSelection([]); allocate.reset() }}>Attribuisci corsi</button></article>)}</div>}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
             <button type="button" className="actionBtn" disabled={updating || !month}
               onClick={() => { recalculate.reset(); if (isAdmin && !current) recalculate.mutate(month); else monthQuery.refetch() }}>
@@ -622,6 +629,8 @@ export default function InsegnantiPage() {
           })}
         </div>
       </div>
+
+      {allocatingPayment ? (<div className="modalOverlay" onClick={() => setAllocatingPayment(null)}><div className="modalCard teacher-allocation-modal" onClick={e => e.stopPropagation()}><div className="teacher-detail-hero"><div><span className="eyebrow">Quota incassata · {money(allocatingPayment.importo)}</span><h2>{allocatingPayment.nome} {allocatingPayment.cognome}</h2><p>{allocatingPayment.pacchetto}. Seleziona {allocatingPayment.corsi_richiesti} cors{allocatingPayment.corsi_richiesti === 1 ? 'o' : 'i'} inclus{allocatingPayment.corsi_richiesti === 1 ? 'o' : 'i'} nella quota.</p></div><button type="button" className="actionBtn" onClick={() => setAllocatingPayment(null)}>Chiudi</button></div><div className="teacher-allocation-options">{allocatingPayment.options.map(course => <label key={course.id}><input type="checkbox" checked={allocationSelection.includes(course.id)} onChange={e => setAllocationSelection(current => e.target.checked ? [...current,course.id] : current.filter(id => id !== course.id))}/><span><strong>{course.nome}</strong><small>{course.livello} · {course.insegnanti.join(', ') || 'Nessun insegnante assegnato'}</small></span></label>)}</div>{allocate.error && <p className="form-error">{allocate.error.message}</p>}<div className="teacher-allocation-actions"><span>{allocationSelection.length} di {allocatingPayment.corsi_richiesti} selezionati</span><button type="button" className="actionBtn" onClick={() => setAllocatingPayment(null)}>Annulla</button><button type="button" className="actionBtn actionBtn--primary" disabled={allocationSelection.length !== allocatingPayment.corsi_richiesti || allocate.isPending} onClick={() => allocate.mutate({paymentId:allocatingPayment.payment_id,courseIds:allocationSelection})}>{allocate.isPending ? 'Salvo…' : 'Attribuisci e aggiorna compensi'}</button></div></div></div>) : null}
 
       {selectedTeacher ? (
         <div className="modalOverlay" onClick={() => setSelectedTeacher(null)}>

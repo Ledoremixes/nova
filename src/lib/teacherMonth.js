@@ -32,6 +32,7 @@ export function calculateTeacherMonth({ month, teachers, courses, links, payment
   const paymentRows = []
   let unmatched = 0
   let retained = 0
+  const pending = []
   for (const [student, records] of group(payments, 'tesseramento_id')) {
     if (!student) continue
     const list = (active.get(student) || []).map(e => {
@@ -63,6 +64,11 @@ export function calculateTeacherMonth({ month, teachers, courses, links, payment
       retained++
     }
     if (!list.length) {
+      if (monthly > 0 && ledger.authoritative) {
+        pending.push({ payment_id: ledger.authoritative.id, tesseramento_id: student, mese: month,
+          importo: Math.round(monthly * 100) / 100, pacchetto: ledger.packageName || 'Quota pagata',
+          corsi_richiesti: Number(String(ledger.packageName || '').match(/\b(\d+)\s+corsi?\b/i)?.[1] || 1) })
+      }
       if (monthly > 0 || ledger.tokenPaid > 0 || ledger.supplementalPaid > 0) unmatched++
       continue
     }
@@ -76,5 +82,5 @@ export function calculateTeacherMonth({ month, teachers, courses, links, payment
     ...summary, students_count: payouts[i].students_count, attributed_tuition: payouts[i].attributed_tuition,
     warnings: payouts[i].warnings,
   }))
-  return { summaries, unmatched, retained }
+  return { summaries, unmatched, retained, pending }
 }

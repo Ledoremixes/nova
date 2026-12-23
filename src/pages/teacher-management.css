@@ -1,0 +1,51 @@
+.teacher-page-search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(100%, 620px);
+  min-height: 52px;
+  padding: 0 16px;
+  color: #7450cc;
+  background: #fff;
+  border: 1px solid #e8e4f2;
+  border-radius: 16px;
+  box-shadow: 0 4px 16px rgba(58, 39, 93, .05);
+  transition: border-color .18s ease, box-shadow .18s ease;
+}
+.teacher-page-search:focus-within { border-color: #9c63dc; box-shadow: 0 0 0 4px rgba(156, 99, 220, .12); }
+.teacher-page-search .searchInput { flex: 1; width: 100%; min-width: 0; height: 50px; border: 0; outline: 0; background: transparent; font-size: 15px; }
+.teacher-card-grid { display: grid !important; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 18px !important; align-items: stretch; }
+.teacher-profile-card { display: flex; flex-direction: column; min-width: 0; padding: 20px !important; border: 1px solid #e9e3f3 !important; border-radius: 22px !important; background: linear-gradient(155deg,#fff 0%,#fcfaff 100%); box-shadow: 0 8px 26px rgba(57,36,93,.07) !important; transition: transform .18s ease, box-shadow .18s ease; }
+.teacher-profile-card:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(57,36,93,.12) !important; }
+.teacher-profile-head { gap: 14px !important; }
+.teacher-profile-identity { min-width: 0; }
+.teacher-profile-identity h3 { overflow-wrap: anywhere; }
+.teacher-card-actions { display: grid !important; grid-template-columns: minmax(0,1.3fr) repeat(2,minmax(0,1fr)) 42px; gap: 8px !important; margin-top: auto; padding-top: 16px; }
+.teacher-card-actions .actionBtn { justify-content: center; min-width: 0; min-height: 42px; padding: 9px 10px !important; border-radius: 12px !important; font-size: 13px; font-weight: 700; }
+.teacher-card-actions .actionBtn--primary { color: white; border: 0; background: linear-gradient(120deg,#c1219a,#7842d4); box-shadow: 0 5px 12px rgba(142,49,179,.2); }
+.teacher-card-actions .actionBtn:not(.actionBtn--primary):not(.actionBtn--danger) { color: #573b8d; border: 1px solid #e7def4; background: #fff; }
+.teacher-card-actions .actionBtn--danger { color: #a63e58; border: 1px solid #f1d8df; background: #fff8fa; }
+.teacher-unmatched { display: grid; gap: 10px; margin: 14px 0; padding: 16px; border: 1px solid #e6dcf3; border-radius: 16px; background: #fbf8ff; }
+.teacher-unmatched > div:first-child { display: grid; gap: 4px; color: #47345f; }
+.teacher-unmatched > div:first-child span,.teacher-unmatched article span { color: #6b6873; font-size: 13px; }
+.teacher-unmatched article { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid #ece6f3; border-radius: 12px; background: #fff; }
+.teacher-unmatched article > div { display: grid; gap: 4px; }
+.teacher-unmatched .actionBtn,.teacher-allocation-actions .actionBtn { min-height: 42px; padding: 10px 15px; border-radius: 12px; font-weight: 700; }
+.teacher-allocation-modal { width: min(720px, calc(100vw - 28px)); max-height: min(86vh, 780px); overflow: auto; padding: 22px; border-radius: 20px; }
+.teacher-allocation-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 10px; margin: 18px 0; }
+.teacher-allocation-options label { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid #e9e2f2; border-radius: 14px; background: #fff; cursor: pointer; }
+.teacher-allocation-options label:has(input:checked) { border-color: #9253d2; background: #faf6ff; box-shadow: 0 0 0 3px rgba(146,83,210,.1); }
+.teacher-allocation-options input { width: 18px; height: 18px; margin-top: 2px; accent-color: #8746ca; }
+.teacher-allocation-options span { display: grid; gap: 4px; }
+.teacher-allocation-options small { color: #6d6875; }
+.teacher-allocation-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 14px; border-top: 1px solid #eee9f4; }
+.teacher-allocation-actions > span { margin-right: auto; color: #655b72; font-weight: 650; }
+@media (max-width: 620px) {
+  .teacher-card-grid { grid-template-columns: minmax(0,1fr); }
+  .teacher-profile-card { padding: 16px !important; }
+  .teacher-card-actions { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .teacher-card-actions .actionBtn { min-height: 44px; }
+  .teacher-unmatched article { align-items: stretch; flex-direction: column; }
+  .teacher-allocation-actions { justify-content: stretch; }
+  .teacher-allocation-actions .actionBtn { flex: 1; }
+}
