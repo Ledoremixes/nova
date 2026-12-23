@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { BadgeCheck, BookOpenCheck, CheckCircle2, Download, IdCard, Mail, Phone, Plus, Search, ShieldCheck, Sparkles, Trash2, UserCheck } from 'lucide-react'
+import { BadgeCheck, BookOpen, BookOpenCheck, CheckCircle2, ChevronDown, Download, IdCard, Mail, Phone, Plus, Search, ShieldCheck, Sparkles, Trash2, UserCheck, X } from 'lucide-react'
 import { useAuth } from '../context/authContext'
 import { addCourseParticipant, ceaseStudentCoursesForMonth, fetchOrchideaCourses, fetchOrchideaStudents, removeCourseParticipantForMonth, updateTesserato } from '../api/orchideaEntities'
 import { fetchTesseratoDetails } from '../api/tesserati'
@@ -43,7 +43,8 @@ export default function AtletiPage() {
   const canEdit = currentRole === 'admin' || currentRole === 'user'
   const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
-  const [onlyCorsisti, setOnlyCorsisti] = useState(true)
+  const onlyCorsisti = true
+  const [selectedCourseIds, setSelectedCourseIds] = useState([])
   const [selected, setSelected] = useState(null)
   const [selectedCourseId, setSelectedCourseId] = useState('')
   const [courseFeedback, setCourseFeedback] = useState('')
@@ -165,19 +166,51 @@ export default function AtletiPage() {
   const rows = useMemo(() => studentsQuery.data || [], [studentsQuery.data])
   const courses = coursesQuery.data || []
   const details = detailsQuery.data || { enrollments: [], payments: [] }
-  const currentMonth = new Date().toISOString().slice(0, 7)
+  const currentMonth = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' }).slice(0, 7)
   const activeEnrollments = (details.enrollments || []).filter((item) => enrollmentIsActiveForMonth(item, courseEffectiveMonth))
   const membershipChargeMonth = firstMembershipChargeMonth(details.enrollments || [], currentMonth)
+
+  const courseIndex = useMemo(() => {
+    const options = new Map()
+    const activeByStudent = new Map()
+    const historyByStudent = new Map()
+    const month = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Rome' }).slice(0, 7)
+    for (const course of courses) {
+      for (const enrollment of course.iscrizioni_corsi || []) {
+        const studentId = enrollment.tesseramento_id || enrollment.tesseramenti?.id
+        if (!studentId) continue
+        const courseId = String(course.id)
+        if (!historyByStudent.has(String(studentId))) historyByStudent.set(String(studentId), new Set())
+        historyByStudent.get(String(studentId)).add(courseId)
+        if (!enrollmentIsActiveForMonth(enrollment, month)) continue
+        options.set(courseId, { id: courseId, label: [course.nome, course.livello].filter(Boolean).join(' · ') })
+        if (!activeByStudent.has(String(studentId))) activeByStudent.set(String(studentId), new Set())
+        activeByStudent.get(String(studentId)).add(courseId)
+      }
+    }
+    return {
+      options: [...options.values()].sort((a, b) => a.label.localeCompare(b.label, 'it')),
+      activeByStudent,
+      historyByStudent,
+    }
+  }, [courses])
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
     return rows.filter((row) => {
-      if (onlyCorsisti && !row.is_corsista && !term) return false
+      const courseIds = courseIndex.activeByStudent.get(String(row.id)) || new Set()
+      const historyIds = courseIndex.historyByStudent.get(String(row.id)) || new Set()
+      const courseNames = [...historyIds].map((id) => courses.find((course) => String(course.id) === id)).filter(Boolean).map((course) => [course.nome, course.livello].filter(Boolean).join(' '))
+      const currentCorsista = row.is_corsista === true
+      // La ricerca può includere ex corsisti, riconosciuti da iscrizioni ai corsi.
+      // I tesserati senza corsi non entrano mai nella sezione Corsisti.
+      if (onlyCorsisti && !currentCorsista && !(term && historyIds.size > 0)) return false
+      if (selectedCourseIds.length && !selectedCourseIds.every((id) => courseIds.has(String(id)))) return false
       if (!term) return true
-      return [fullName(row), row.email, row.telefono, row.cf, row.numero_tessera]
+      return [fullName(row), row.email, row.telefono, row.cf, row.numero_tessera, ...courseNames]
         .some((value) => String(value || '').toLowerCase().includes(term))
     })
-  }, [rows, search, onlyCorsisti])
+  }, [rows, search, onlyCorsisti, selectedCourseIds, courseIndex, courses])
 
   const opesCorsisti = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -271,8 +304,8 @@ export default function AtletiPage() {
   }
 
   return (
-    <section className="page">
-      <div className="dashboard-hero">
+    <section className="page atleti-corsisti-page">
+      <div className="dashboard-hero atleti-directory-hero">
         <div>
           <div className="dashboard-hero__eyebrow">Corsisti</div>
           <h2 className="dashboard-hero__title">Archivio corsisti da Orchidea Allievi</h2>
@@ -280,17 +313,17 @@ export default function AtletiPage() {
         </div>
       </div>
 
-      <div className="stats-grid">
+      <div className="stats-grid atleti-directory-stats">
         <div className="page-card tesserati-stat-card"><span>Totale anagrafiche</span><strong>{rows.length}</strong></div>
         <div className="page-card tesserati-stat-card"><span>Corsisti</span><strong>{rows.filter((r) => r.is_corsista).length}</strong></div>
         <div className="page-card tesserati-stat-card"><span>Visibili ora</span><strong>{filtered.length}</strong></div>
       </div>
 
-      <div className="page-card">
+      <div className="page-card atleti-directory-card">
         <div className="section-head">
           <div>
             <h2>Corsisti</h2>
-            <p>Cerca per nome, cognome, email, telefono, codice fiscale o tessera.</p>
+            <p>Cerca per dati personali o seleziona uno o più corsi attivi per restringere l’elenco.</p>
           </div>
           {isAdmin ? (
             <button
@@ -306,28 +339,38 @@ export default function AtletiPage() {
           ) : null}
         </div>
 
-        <div className="toolbar toolbar--wrap">
-          <div className="searchWrapper">
-            <Search size={18} />
-            <input className="searchInput" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cerca atleta/corsista…" />
-          </div>
-          <label className="atleti-filter-switch">
-            <input type="checkbox" checked={onlyCorsisti} onChange={(e) => setOnlyCorsisti(e.target.checked)} />
-            <span className="atleti-filter-switch__track"><span /></span>
-            <span className="atleti-filter-switch__copy"><strong>Solo corsisti</strong><small>{onlyCorsisti ? 'Ricerca inclusi ex corsisti' : 'Mostra tutti i tesserati ed ex corsisti'}</small></span>
+        <div className="toolbar toolbar--wrap atleti-toolbar">
+          <label className="searchWrapper atleti-search-field">
+            <Search size={19} aria-hidden="true" />
+            <input className="searchInput" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cerca corsista per nome, email, telefono, CF, tessera o corso…" />
+            {search ? <button type="button" className="atleti-search-clear" aria-label="Cancella ricerca" onClick={() => setSearch('')}><X size={16}/></button> : null}
           </label>
+          <div className="atleti-filter-row">
+            <div className="atleti-only-badge"><UserCheck size={18}/><span><strong>Solo corsisti</strong><small>La ricerca include gli ex corsisti con corsi in archivio</small></span></div>
+            <details className="atleti-course-filter">
+              <summary><BookOpen size={17}/><span>{selectedCourseIds.length ? `${selectedCourseIds.length} corsi selezionati` : 'Filtra per corsi'}</span><ChevronDown size={16}/></summary>
+              <div className="atleti-course-filter-popover">
+                <div><strong>Corsi attivi</strong><small>Mostra corsisti iscritti a tutti i corsi selezionati.</small></div>
+                {coursesQuery.isLoading ? <p>Caricamento corsi…</p> : courseIndex.options.length ? <div className="atleti-course-filter-options">{courseIndex.options.map((course) => <label key={course.id}><input type="checkbox" checked={selectedCourseIds.includes(course.id)} onChange={(event) => setSelectedCourseIds((current) => event.target.checked ? [...current, course.id] : current.filter((id) => id !== course.id))}/><span>{course.label}</span></label>)}</div> : <p>Nessun corso attivo disponibile.</p>}
+                {selectedCourseIds.length ? <button type="button" onClick={() => setSelectedCourseIds([])}>Rimuovi filtri corsi</button> : null}
+              </div>
+            </details>
+            {(search || selectedCourseIds.length) ? <button type="button" className="atleti-clear-filters" onClick={() => { setSearch(''); setSelectedCourseIds([]) }}>Azzera filtri</button> : null}
+          </div>
+          {selectedCourseIds.length ? <div className="atleti-selected-courses">{selectedCourseIds.map((id) => { const course = courseIndex.options.find((item) => item.id === id); return course ? <button type="button" key={id} onClick={() => setSelectedCourseIds((current) => current.filter((value) => value !== id))}>{course.label}<X size={13}/></button> : null })}</div> : null}
         </div>
 
         {cessationFeedback ? <div className="info-box" role="status">{cessationFeedback}</div> : null}
         {updateMutation.error ? <p className="form-error">{updateMutation.error.message}</p> : null}
         {studentsQuery.isLoading ? <p>Caricamento atleti…</p> : null}
         {studentsQuery.error ? <p className="form-error">Errore: {studentsQuery.error.message}</p> : null}
+        {coursesQuery.error ? <p className="form-error">Errore caricamento corsi: {coursesQuery.error.message}</p> : null}
 
-        <div className="tableWrap">
-          <table className="dataTable">
-            <thead><tr><th>Atleta</th><th>Email</th><th>Telefono</th><th>Cod. fiscale</th><th>Tessera</th><th>Ruolo</th><th>Tessera corsista</th><th>Azioni</th></tr></thead>
+        <div className="tableWrap atleti-directory-tablewrap">
+          <table className="dataTable atleti-directory-table">
+            <thead><tr><th>Atleta</th><th>Email</th><th>Telefono</th><th>Cod. fiscale</th><th>Tessera</th><th>Ruolo</th><th>Corsi attivi</th><th>Tessera corsista</th><th>Azioni</th></tr></thead>
             <tbody>
-              {filtered.length === 0 ? <tr><td colSpan="8">Nessun atleta trovato.</td></tr> : filtered.map((row) => {
+              {filtered.length === 0 ? <tr><td colSpan="9">Nessun corsista trovato con questi filtri.</td></tr> : filtered.map((row) => {
                 const feeState = resolveMembershipFeeState(row, membershipFeeMap.get(String(row.id)))
                 return <tr key={row.id}>
                   <td><div className="tesserati-person-cell"><span className="tesserati-avatar">{initials(row)}</span><div><strong>{fullName(row)}</strong><small>{row.stagione || 'Stagione non indicata'}</small></div></div></td>
@@ -335,7 +378,8 @@ export default function AtletiPage() {
                   <td>{row.telefono || '—'}</td>
                   <td>{row.cf || '—'}</td>
                   <td>{row.numero_tessera || '—'}</td>
-                  <td><span className={row.is_corsista ? 'nova-pill nova-pill--ok' : 'nova-pill nova-pill--neutral'}>{row.is_corsista ? 'Corsista' : 'Tesserato'}</span></td>
+                  <td><span className="nova-pill nova-pill--ok">{row.is_corsista ? 'Corsista' : 'Ex corsista'}</span></td>
+                  <td><div className="atleti-course-tags">{[...(courseIndex.activeByStudent.get(String(row.id)) || [])].map((id) => courseIndex.options.find((item) => item.id === id)).filter(Boolean).map((course) => <span key={course.id}>{course.label}</span>)}{!(courseIndex.activeByStudent.get(String(row.id))?.size) ? <small>Nessun corso attivo</small> : null}</div></td>
                   <td>{row.is_corsista ? <span className={`atleti-membership-pill is-${feeState.status}`}>{feeState.status === 'paid' ? 'Pagata €25' : feeState.status === 'partial' ? (Number(feeState.paid_amount) === EVENT_MEMBERSHIP_FEE ? 'Serata €3 · +€22' : `Parziale €${feeState.paid_amount} · +€${feeState.remaining}`) : 'Da pagare €25'}</span> : <span className="nova-pill nova-pill--neutral">—</span>}</td>
                   <td><div className="rowActions"><button className="actionBtn atleti-action-course" onClick={() => openStudentCourses(row)}>Scheda corsi</button>{canEdit ? <button className={`actionBtn atleti-action-role ${row.is_corsista ? 'is-remove' : 'is-add'}`} onClick={() => toggleCorsista(row)}>{row.is_corsista ? 'Rimuovi corsista' : 'Rendi corsista'}</button> : null}</div></td>
                 </tr>

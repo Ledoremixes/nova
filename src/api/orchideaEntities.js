@@ -64,7 +64,7 @@ function normalizeStudent(row = {}) {
     cf: row.cf || row.cod_fiscale || '',
     numero_tessera: row.numero_tessera || row.codice_tessera || '',
     tessera_attiva: row.tessera_attiva !== false,
-    is_corsista: row.is_corsista === true,
+    is_corsista: row.is_corsista === true || row.is_corsista === 1 || row.is_corsista === '1' || String(row.is_corsista ?? '').trim().toLowerCase() === 'true',
     status: row.status || '',
     payment_status: row.payment_status || '',
     stagione: row.stagione || row.anno || '',
@@ -214,6 +214,10 @@ export async function fetchOrchideaCourses() {
         tariffa_mensile,
         tipo_pagamento,
         data_iscrizione,
+        data_inizio,
+        data_fine,
+        rinnovo_attivo,
+        created_at,
         tesseramenti (id, nome, cognome, email, telefono, cf, numero_tessera, tessera_attiva, is_corsista)
       )
     `)
