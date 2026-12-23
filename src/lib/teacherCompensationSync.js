@@ -79,3 +79,16 @@ export async function loadTeacherMonth({ supabase, month, sync = false }) {
   }
   return body
 }
+
+export async function allocatePaidTeacherCourses({ supabase, month, paymentId, courseIds }) {
+  const { data, error } = await supabase.auth.getSession()
+  if (error || !data?.session?.access_token) throw new Error('Sessione Nova non disponibile.')
+  const response = await fetch('/api/orchidea-teacher-compensations', {
+    method: 'POST', cache: 'no-store',
+    headers: { Authorization: 'Bearer ' + data.session.access_token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ month, action: 'allocate', paymentId, courseIds }),
+  })
+  const body = await response.json().catch(() => null)
+  if (!response.ok || !body?.ok || body.month !== month) throw new Error(body?.error || 'Attribuzione non riuscita.')
+  return body
+}
