@@ -264,8 +264,8 @@ export default function GruppiPage() {
   const courseMutationError = createMutation.error || updateMutation.error
 
   return (
-    <section className="page">
-      <div className="dashboard-hero">
+    <section className="page gruppi-modern-page">
+      <div className="dashboard-hero gruppi-modern-hero">
         <div>
           <div className="dashboard-hero__eyebrow">Corsi Orchidea</div>
           <h2 className="dashboard-hero__title">Corsi e partecipanti</h2>
@@ -280,7 +280,7 @@ export default function GruppiPage() {
         </div>
       ) : null}
 
-      <div className="page-card">
+      <div className="page-card gruppi-directory-card">
         <div className="section-head course-section-head">
           <div>
             <h2>Corsi</h2>
@@ -293,8 +293,8 @@ export default function GruppiPage() {
           ) : null}
         </div>
 
-        <div className="toolbar">
-          <div className="searchWrapper">
+        <div className="toolbar course-search-toolbar">
+          <div className="searchWrapper course-search-field">
             <Search size={18} />
             <input className="searchInput" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Cerca corso, livello, insegnante, giorno…" />
           </div>
@@ -317,7 +317,7 @@ export default function GruppiPage() {
 
         <div className="cardsGrid course-cards-grid">
           {filteredCourses.map((course) => (
-            <article className="page-card course-card" key={course.id} style={{ borderTop: `4px solid ${course.colore || '#6d5dfc'}` }}>
+            <article className="page-card course-card" key={course.id} style={{ '--course-accent': course.colore || '#6d5dfc' }}>
               <div className="section-head section-head--compact">
                 <div>
                   <h3>{course.nome}</h3>

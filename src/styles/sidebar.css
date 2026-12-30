@@ -1,5 +1,5 @@
 .sidebar {
-  width: 290px;
+  width: 320px;
   background: linear-gradient(180deg, #111827 0%, #182338 100%);
   color: #fff;
   padding: 22px 14px;
@@ -142,7 +142,7 @@
     top: 0;
     left: 0;
     z-index: 1200;
-    width: min(290px, 82vw);
+    width: min(320px, 82vw);
     height: 100vh;
     transform: translateX(-100%);
     transition: transform 0.25s ease;
